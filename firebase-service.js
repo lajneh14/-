@@ -1,9 +1,10 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
   getAuth,
-  GoogleAuthProvider,
   onAuthStateChanged,
-  signInWithPopup,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  updatePassword,
   signOut,
 } from 'firebase/auth';
 import {
@@ -26,12 +27,14 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from './firebase-applet-config.json';
 
-var BOOTSTRAPPED_SUPER_ADMIN_EMAIL = 'lajneh14@gmail.com';
+var INTERNAL_AUTH_DOMAIN = '@grants.local';
 
-var app = getApps().length ? getApp() : initializeApp(firebaseConfig);
+var app = getApps().find(function (a) {
+  return a.name === '[DEFAULT]';
+}) || initializeApp(firebaseConfig);
+
 export var db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export var auth = getAuth(app);
-export var googleProvider = new GoogleAuthProvider();
 
 export var OperationType = {
   CREATE: 'create',
@@ -89,11 +92,108 @@ function generateDocId(prefix) {
   } else {
     rand = Math.random().toString(36).slice(2) + Date.now().toString(36);
   }
-  return (prefix + '_' + Date.now().toString(36) + '_' + rand).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+  return (prefix + '_' + Date.now().toString(36) + '_' + rand)
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 64);
 }
 
-export async function signInWithGoogle() {
-  return signInWithPopup(auth, googleProvider);
+function normalizeAndValidateUsername(raw) {
+  var clean = String(raw || '').trim().toLowerCase();
+  if (!/^[a-z0-9._-]{3,64}$/.test(clean)) {
+    throw new Error(
+      'اسم المستخدم يجب أن يكون من 3 إلى 64 حرفاً بالإنجليزية أو أرقاماً أو (. _ -) بدون مسافات.'
+    );
+  }
+  return clean;
+}
+
+function usernameToInternalEmail(cleanUsername) {
+  return cleanUsername + INTERNAL_AUTH_DOMAIN;
+}
+
+export function formatAuthErrorArabic(err) {
+  var code = err && err.code ? err.code : '';
+  if (code === 'auth/operation-not-allowed') {
+    return 'يرجى تفعيل خيار البريد الإلكتروني وكلمة المرور من لوحة تحكم فايربيس (طرق تسجيل الدخول) أولاً.';
+  }
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/wrong-password' ||
+    code === 'auth/user-not-found'
+  ) {
+    return 'اسم المستخدم أو كلمة المرور غير صحيحة.';
+  }
+  if (code === 'auth/email-already-in-use') {
+    return 'اسم المستخدم هذا مسجل مسبقاً، اختر اسم مستخدم آخر.';
+  }
+  if (code === 'auth/weak-password') {
+    return 'كلمة المرور ضعيفة، يجب أن لا تقل عن 8 أحرف أو أرقام.';
+  }
+  if (code === 'auth/too-many-requests') {
+    return 'تمت محاولات كثيرة، يرجى الانتظار قليلاً ثم المحاولة مجدداً.';
+  }
+  if (code === 'auth/requires-recent-login') {
+    return 'يرجى تسجيل الخروج وإعادة الدخول قبل تغيير كلمة المرور.';
+  }
+  return err && err.message ? err.message : 'حدث خطأ غير متوقع أثناء المصادقة.';
+}
+
+export async function isSystemBootstrapped() {
+  var path = 'system_meta/bootstrap';
+  try {
+    var snap = await getDoc(doc(db, 'system_meta', 'bootstrap'));
+    return snap.exists() && snap.data().initialized === true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function bootstrapFirstSuperAdmin(username, password) {
+  var cleanUsername = normalizeAndValidateUsername(username);
+  if (typeof password !== 'string' || password.length < 8) {
+    throw new Error('يجب أن تكون كلمة المرور 8 خانات على الأقل.');
+  }
+
+  var already = await isSystemBootstrapped();
+  if (already) {
+    throw new Error('تم إنشاء حساب السوبر أدمن الأول مسبقاً. استخدم شاشة تسجيل الدخول.');
+  }
+
+  var internalEmail = usernameToInternalEmail(cleanUsername);
+  var cred = await createUserWithEmailAndPassword(auth, internalEmail, password);
+  var uid = cred.user.uid;
+
+  var batch = writeBatch(db);
+  batch.set(doc(db, 'system_meta', 'bootstrap'), {
+    initialized: true,
+    superAdminUid: uid,
+    createdAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'admins', uid), {
+    uid: uid,
+    username: cleanUsername,
+    email: internalEmail,
+    role: 'super_admin',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'system_meta/bootstrap');
+  }
+
+  return { role: 'super_admin', username: cleanUsername };
+}
+
+export async function signInWithUsernamePassword(username, password) {
+  var cleanUsername = normalizeAndValidateUsername(username);
+  if (!password) {
+    throw new Error('يرجى إدخال كلمة المرور.');
+  }
+  var internalEmail = usernameToInternalEmail(cleanUsername);
+  return signInWithEmailAndPassword(auth, internalEmail, password);
 }
 
 export async function logOut() {
@@ -102,6 +202,113 @@ export async function logOut() {
 
 export function subscribeAuth(callback) {
   return onAuthStateChanged(auth, callback);
+}
+
+export async function resolveUserProfile(user) {
+  if (!user) {
+    return null;
+  }
+  var adminDocPath = 'admins/' + user.uid;
+  try {
+    var adminSnap = await getDoc(doc(db, 'admins', user.uid));
+    if (adminSnap.exists()) {
+      var data = adminSnap.data();
+      return {
+        role: data.role || null,
+        username: data.username || (user.email ? user.email.split('@')[0] : ''),
+      };
+    }
+    return null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, adminDocPath);
+  }
+}
+
+export async function createStaffAccount(username, password, role) {
+  var currentAdmin = auth.currentUser;
+  if (!currentAdmin) {
+    throw new Error('Authentication required');
+  }
+
+  var cleanUsername = normalizeAndValidateUsername(username);
+  if (typeof password !== 'string' || password.length < 8) {
+    throw new Error('يجب أن تكون كلمة المرور 8 خانات على الأقل.');
+  }
+  var internalEmail = usernameToInternalEmail(cleanUsername);
+
+  var secondaryApp =
+    getApps().find(function (a) {
+      return a.name === 'staffCreator';
+    }) || initializeApp(firebaseConfig, 'staffCreator');
+  var secondaryAuth = getAuth(secondaryApp);
+
+  var newUid = '';
+  try {
+    var cred = await createUserWithEmailAndPassword(secondaryAuth, internalEmail, password);
+    newUid = cred.user.uid;
+  } finally {
+    await signOut(secondaryAuth).catch(function () {});
+  }
+
+  var path = 'admins/' + newUid;
+  try {
+    await setDoc(doc(db, 'admins', newUid), {
+      uid: newUid,
+      username: cleanUsername,
+      email: internalEmail,
+      role: role === 'super_admin' ? 'super_admin' : 'admin',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+
+  return { uid: newUid, username: cleanUsername };
+}
+
+export async function changeMyPassword(newPassword) {
+  var user = auth.currentUser;
+  if (!user) {
+    throw new Error('Authentication required');
+  }
+  if (typeof newPassword !== 'string' || newPassword.length < 8) {
+    throw new Error('يجب أن تكون كلمة المرور الجديدة 8 خانات على الأقل.');
+  }
+  return updatePassword(user, newPassword);
+}
+
+export async function listStaffMembers() {
+  var path = 'admins';
+  try {
+    var adminsSnap = await getDocs(query(collection(db, path), limit(50)));
+    return adminsSnap.docs.map(function (d) {
+      return d.data();
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function updateStaffRole(uid, role) {
+  var path = 'admins/' + uid;
+  try {
+    await updateDoc(doc(db, 'admins', uid), {
+      role: role === 'super_admin' ? 'super_admin' : 'admin',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function revokeStaffMember(uid) {
+  var path = 'admins/' + uid;
+  try {
+    await deleteDoc(doc(db, 'admins', uid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
 }
 
 export async function loadRemoteCalculatorConfig() {
@@ -153,7 +360,9 @@ export async function recordAnalyticsEvent(eventPayload) {
   var cleanPayload = {
     eventType: eventPayload.eventType,
     device: eventPayload.device,
-    visitorKey: String(eventPayload.visitorKey || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64),
+    visitorKey: String(eventPayload.visitorKey || '')
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .slice(0, 64),
     createdAt: serverTimestamp(),
   };
 
@@ -302,7 +511,7 @@ export async function fetchAdminAnalytics() {
               : new Date().toISOString();
           recentLogs.push({
             timestamp: tsIso,
-            district: data.district || 'لواء اعتباري',
+            district: data.district || 'غير محدد',
             institutionName: data.institutionName || '',
             studentStatus: data.studentStatus || 'freshman',
             gpa: typeof data.gpa === 'number' ? data.gpa : 0,
@@ -364,142 +573,26 @@ export async function clearRemoteAnalyticsBatch() {
   }
 }
 
-export async function resolveUserRole(user) {
-  if (!user || !user.email || !user.emailVerified) {
-    return null;
-  }
-  var normalizedEmail = user.email.trim().toLowerCase();
-  if (normalizedEmail === BOOTSTRAPPED_SUPER_ADMIN_EMAIL) {
-    return 'super_admin';
-  }
-
-  var adminDocPath = 'admins/' + user.uid;
-  try {
-    var adminSnap = await getDoc(doc(db, 'admins', user.uid));
-    if (adminSnap.exists()) {
-      return adminSnap.data().role || null;
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, adminDocPath);
-  }
-
-  var invitePath = 'admin_invites';
-  try {
-    var invQuery = query(
-      collection(db, invitePath),
-      where('email', '==', normalizedEmail),
-      limit(5)
-    );
-    var invSnap = await getDocs(invQuery);
-    var matchedInvite = null;
-    invSnap.docs.forEach(function (d) {
-      var data = d.data();
-      if (data && data.active === true && !matchedInvite) {
-        matchedInvite = { id: d.id, role: data.role };
-      }
-    });
-
-    if (matchedInvite) {
-      await setDoc(doc(db, 'admins', user.uid), {
-        uid: user.uid,
-        email: normalizedEmail,
-        role: matchedInvite.role,
-        inviteId: matchedInvite.id,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      return matchedInvite.role;
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, invitePath);
-  }
-
-  return null;
-}
-
-export async function listStaffAndInvites() {
-  try {
-    var adminsSnap = await getDocs(query(collection(db, 'admins'), limit(50)));
-    var invitesSnap = await getDocs(query(collection(db, 'admin_invites'), limit(50)));
-    return {
-      admins: adminsSnap.docs.map(function (d) {
-        return d.data();
-      }),
-      invites: invitesSnap.docs.map(function (d) {
-        return Object.assign({ id: d.id }, d.data());
-      }),
-    };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'admins');
-  }
-}
-
-export async function createStaffInvite(email, role) {
-  var user = auth.currentUser;
-  if (!user) throw new Error('Authentication required');
-  var inviteId = generateDocId('inv');
-  var path = 'admin_invites/' + inviteId;
-  try {
-    await setDoc(doc(db, 'admin_invites', inviteId), {
-      email: email.trim().toLowerCase().slice(0, 200),
-      role: role === 'super_admin' ? 'super_admin' : 'admin',
-      active: true,
-      createdByUid: user.uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
-  }
-}
-
-export async function updateStaffRole(uid, role) {
-  var path = 'admins/' + uid;
-  try {
-    await updateDoc(doc(db, 'admins', uid), {
-      role: role === 'super_admin' ? 'super_admin' : 'admin',
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
-  }
-}
-
-export async function revokeStaffMember(uid) {
-  var path = 'admins/' + uid;
-  try {
-    await deleteDoc(doc(db, 'admins', uid));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
-  }
-}
-
-export async function deleteStaffInvite(inviteId) {
-  var path = 'admin_invites/' + inviteId;
-  try {
-    await deleteDoc(doc(db, 'admin_invites', inviteId));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
-  }
-}
-
 if (typeof window !== 'undefined') {
   window.GRANTS_FIREBASE = {
     OperationType: OperationType,
     handleFirestoreError: handleFirestoreError,
-    signInWithGoogle: signInWithGoogle,
+    formatAuthErrorArabic: formatAuthErrorArabic,
+    isSystemBootstrapped: isSystemBootstrapped,
+    bootstrapFirstSuperAdmin: bootstrapFirstSuperAdmin,
+    signInWithUsernamePassword: signInWithUsernamePassword,
     logOut: logOut,
     subscribeAuth: subscribeAuth,
+    resolveUserProfile: resolveUserProfile,
+    createStaffAccount: createStaffAccount,
+    changeMyPassword: changeMyPassword,
+    listStaffMembers: listStaffMembers,
+    updateStaffRole: updateStaffRole,
+    revokeStaffMember: revokeStaffMember,
     loadRemoteCalculatorConfig: loadRemoteCalculatorConfig,
     saveRemoteCalculatorConfig: saveRemoteCalculatorConfig,
     recordAnalyticsEvent: recordAnalyticsEvent,
     fetchAdminAnalytics: fetchAdminAnalytics,
     clearRemoteAnalyticsBatch: clearRemoteAnalyticsBatch,
-    resolveUserRole: resolveUserRole,
-    listStaffAndInvites: listStaffAndInvites,
-    createStaffInvite: createStaffInvite,
-    updateStaffRole: updateStaffRole,
-    revokeStaffMember: revokeStaffMember,
-    deleteStaffInvite: deleteStaffInvite,
   };
 }

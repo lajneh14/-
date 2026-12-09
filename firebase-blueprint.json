@@ -143,7 +143,7 @@
     },
     "AdminUser": {
       "title": "AdminUser",
-      "description": "Authenticated staff member granted either read-only admin or full super_admin permissions.",
+      "description": "Authenticated staff member granted either read-only admin or full super_admin permissions using username and password.",
       "type": "object",
       "properties": {
         "uid": {
@@ -151,6 +151,12 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9._\\-]+$"
+        },
         "email": {
           "type": "string",
           "maxLength": 200
@@ -158,11 +164,6 @@
         "role": {
           "type": "string",
           "enum": ["admin", "super_admin"]
-        },
-        "inviteId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "createdAt": {
           "type": "string",
@@ -173,25 +174,17 @@
           "format": "date-time"
         }
       },
-      "required": ["uid", "email", "role", "createdAt", "updatedAt"]
+      "required": ["uid", "username", "email", "role", "createdAt", "updatedAt"]
     },
-    "AdminInvite": {
-      "title": "AdminInvite",
-      "description": "Email-based role invitation created by Super Admin so invited users can claim their AdminUser role upon verified Google sign-in.",
+    "SystemBootstrap": {
+      "title": "SystemBootstrap",
+      "description": "Create-once sentinel document locking first-run Super Admin initialization.",
       "type": "object",
       "properties": {
-        "email": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "role": {
-          "type": "string",
-          "enum": ["admin", "super_admin"]
-        },
-        "active": {
+        "initialized": {
           "type": "boolean"
         },
-        "createdByUid": {
+        "superAdminUid": {
           "type": "string",
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
@@ -199,16 +192,16 @@
         "createdAt": {
           "type": "string",
           "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
         }
       },
-      "required": ["email", "role", "active", "createdByUid", "createdAt", "updatedAt"]
+      "required": ["initialized", "superAdminUid", "createdAt"]
     }
   },
   "firestore": {
+    "/system_meta/{docId}": {
+      "schema": { "$ref": "#/entities/SystemBootstrap" },
+      "description": "One-time bootstrap sentinel locking initial Super Admin setup."
+    },
     "/config/{configId}": {
       "schema": { "$ref": "#/entities/CalculatorConfig" },
       "description": "Live calculator configuration edited by Super Admin and read by all clients."
@@ -220,10 +213,6 @@
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminUser" },
       "description": "Staff role documents keyed by Firebase Auth UID."
-    },
-    "/admin_invites/{inviteId}": {
-      "schema": { "$ref": "#/entities/AdminInvite" },
-      "description": "Invitations for Admin or Super Admin roles managed by Super Admin."
     }
   }
 }
