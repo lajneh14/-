@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>حاسبة نقاط المنح والقروض الداخلية</title>
+    <meta
+      name="description"
+      content="أداة تقديرية وتوعوية مستقلة لحساب نقاط المنح والقروض الداخلية لطلبة الجامعات والكليات الحكومية في الأردن."
+    />
+    <meta property="og:title" content="حاسبة نقاط المنح والقروض الداخلية" />
+    <meta
+      property="og:description"
+      content="أداة تقديرية وتوعوية مستقلة لحساب نقاط المنح والقروض الداخلية لطلبة الجامعات والكليات الحكومية في الأردن."
+    />
+    <meta property="og:type" content="website" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;700&family=Readex+Pro:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="header-inner">
+        <h1 class="site-title" id="site-title">حاسبة نقاط المنح والقروض الداخلية</h1>
+        <p class="site-subtitle" id="site-subtitle">لطلبة الجامعات والكليات الحكومية في الأردن</p>
+      </div>
+    </header>
+
+    <main class="page-container">
+      <!-- تنويه: هذا موقع غير رسمي -->
+      <section class="disclaimer-box" aria-labelledby="disclaimer-title">
+        <div class="disclaimer-header">
+          <svg
+            class="disclaimer-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <circle cx="12" cy="12" r="10"></circle>
+            <line x1="12" y1="8" x2="12" y2="12"></line>
+            <line x1="12" y1="16" x2="12.01" y2="16"></line>
+          </svg>
+          <h2 class="disclaimer-title" id="disclaimer-title">تنويه: هذا موقع غير رسمي</h2>
+        </div>
+        <p class="disclaimer-text" id="disclaimer-text"></p>
+      </section>
+
+      <div class="calculator-layout">
+        <!-- عمود النموذج -->
+        <section class="panel form-panel-wrapper" aria-labelledby="form-heading">
+          <h2 class="panel-heading" id="form-heading">بيانات الطالب</h2>
+          <p class="panel-subheading">أجب عن الأسئلة التالية بالترتيب لحساب نقاطك التقديرية.</p>
+
+          <form id="calculator-form" class="calc-form" novalidate>
+            <!-- 1. نوع شهادة الثانوية العامة -->
+            <div class="question-block" id="block-certificate-type">
+              <span class="question-label" id="label-certificate-type">
+                <span class="step-index tabular-nums">1.</span>
+                <span>نوع شهادة الثانوية العامة</span>
+              </span>
+              <div class="choice-grid" role="radiogroup" aria-labelledby="label-certificate-type">
+                <label class="choice-option">
+                  <input type="radio" name="certificateType" value="jordanian" />
+                  <span class="choice-card">أردنية</span>
+                </label>
+                <label class="choice-option">
+                  <input type="radio" name="certificateType" value="non_jordanian" />
+                  <span class="choice-card">غير أردنية</span>
+                </label>
+              </div>
+              <p class="field-hint is-hidden" id="foreign-district-note"></p>
+              <p class="field-error is-hidden" id="error-certificate-type" role="alert"></p>
+            </div>
+
+            <!-- 2. لواء مدرسة الثانوية (إذا كانت أردنية) -->
+            <div class="question-block is-hidden" id="block-school-district">
+              <label class="question-label" for="school-district-select">
+                <span class="step-index tabular-nums">2.</span>
+                <span>لواء مدرسة الثانوية</span>
+              </label>
+              <select id="school-district-select" name="schoolDistrict" class="field-control">
+                <option value="">اختر لواء مدرسة الثانوية...</option>
+              </select>
+              <p class="field-meta-line is-hidden" id="school-district-meta"></p>
+              <p class="field-error is-hidden" id="error-school-district" role="alert"></p>
+            </div>
+
+            <!-- 3. نوع المؤسسة -->
+            <div class="question-block" id="block-institution-type">
+              <span class="question-label" id="label-institution-type">
+                <span class="step-index tabular-nums" data-step="institution-type">3.</span>
+                <span>نوع المؤسسة</span>
+              </span>
+              <div class="choice-grid" role="radiogroup" aria-labelledby="label-institution-type">
+                <label class="choice-option">
+                  <input type="radio" name="institutionType" value="university" />
+                  <span class="choice-card">جامعة حكومية</span>
+                </label>
+                <label class="choice-option">
+                  <input type="radio" name="institutionType" value="college" />
+                  <span class="choice-card">كلية حكومية</span>
+                </label>
+              </div>
+              <p class="field-error is-hidden" id="error-institution-type" role="alert"></p>
+            </div>
+
+            <!-- 4. المؤسسة التعليمية -->
+            <div class="question-block is-hidden" id="block-institution">
+              <label class="question-label" for="institution-select">
+                <span class="step-index tabular-nums" data-step="institution">4.</span>
+                <span>المؤسسة التعليمية</span>
+              </label>
+              <select id="institution-select" name="institutionId" class="field-control">
+                <option value="">اختر المؤسسة التعليمية...</option>
+              </select>
+              <p class="field-meta-line is-hidden" id="institution-auto-branch-meta"></p>
+              <p class="field-error is-hidden" id="error-institution" role="alert"></p>
+            </div>
+
+            <!-- 5. الفرع (يظهر فقط إذا كان للمؤسسة أكثر من فرع) -->
+            <div class="question-block is-hidden" id="block-branch">
+              <label class="question-label" for="branch-select">
+                <span class="step-index tabular-nums" data-step="branch">5.</span>
+                <span>الفرع</span>
+              </label>
+              <select id="branch-select" name="branchId" class="field-control">
+                <option value="">اختر فرع المؤسسة...</option>
+              </select>
+              <p class="field-meta-line is-hidden" id="branch-meta"></p>
+              <p class="field-error is-hidden" id="error-branch" role="alert"></p>
+            </div>
+
+            <!-- 6. حالة الطالب -->
+            <div class="question-block" id="block-student-status">
+              <span class="question-label" id="label-student-status">
+                <span class="step-index tabular-nums" data-step="student-status">6.</span>
+                <span>حالة الطالب</span>
+              </span>
+              <div class="choice-grid" role="radiogroup" aria-labelledby="label-student-status">
+                <label class="choice-option">
+                  <input type="radio" name="studentStatus" value="freshman" />
+                  <span class="choice-card">مستجد</span>
+                </label>
+                <label class="choice-option">
+                  <input type="radio" name="studentStatus" value="continuing" />
+                  <span class="choice-card">غير مستجد</span>
+                </label>
+              </div>
+              <p class="field-error is-hidden" id="error-student-status" role="alert"></p>
+            </div>
+
+            <!-- 7. التخصص (إذا كان غير مستجد وفي جامعة) -->
+            <div class="question-block is-hidden" id="block-major">
+              <span class="question-label" id="label-major">
+                <span class="step-index tabular-nums" data-step="major">7.</span>
+                <span>التخصص</span>
+              </span>
+              <div class="choice-grid single-col-mobile" role="radiogroup" aria-labelledby="label-major">
+                <label class="choice-option">
+                  <input type="radio" name="majorType" value="medicine_dentistry" />
+                  <span class="choice-card">طب بشري أو طب أسنان</span>
+                </label>
+                <label class="choice-option">
+                  <input type="radio" name="majorType" value="other" />
+                  <span class="choice-card">تخصص آخر</span>
+                </label>
+              </div>
+              <p class="field-error is-hidden" id="error-major" role="alert"></p>
+            </div>
+
+            <!-- 8. المعدل -->
+            <div class="question-block" id="block-gpa">
+              <label class="question-label" for="gpa-input">
+                <span class="step-index tabular-nums" data-step="gpa">8.</span>
+                <span id="gpa-field-title">المعدل</span>
+              </label>
+              <input
+                type="text"
+                inputmode="decimal"
+                id="gpa-input"
+                name="gpa"
+                class="field-control tabular-nums"
+                placeholder="مثال: 80 أو 3.2 أو ٣٫٢"
+                autocomplete="off"
+              />
+              <p class="field-hint" id="gpa-range-hint">
+                اختر نوع المؤسسة وحالة الطالب لعرض النطاق المسموح للمعدل.
+              </p>
+              <p class="field-error is-hidden" id="error-gpa" role="alert"></p>
+            </div>
+
+            <!-- 9. الإخوة الدارسون -->
+            <div class="question-block" id="block-siblings">
+              <span class="question-label" id="label-siblings">
+                <span class="step-index tabular-nums" data-step="siblings">9.</span>
+                <span>هل لديك إخوة يدرسون على مقاعد الدراسة؟</span>
+              </span>
+              <div class="choice-grid" role="radiogroup" aria-labelledby="label-siblings">
+                <label class="choice-option">
+                  <input type="radio" name="hasSiblings" value="yes" />
+                  <span class="choice-card">نعم</span>
+                </label>
+                <label class="choice-option">
+                  <input type="radio" name="hasSiblings" value="no" />
+                  <span class="choice-card">لا</span>
+                </label>
+              </div>
+              <p class="field-hint" id="siblings-note"></p>
+              <p class="field-error is-hidden" id="error-siblings" role="alert"></p>
+
+              <div class="sub-question is-hidden" id="subblock-siblings-count">
+                <label class="sub-label" for="siblings-count-select">عدد الإخوة الدارسين</label>
+                <select id="siblings-count-select" name="siblingsCount" class="field-control">
+                  <option value="">اختر عدد الإخوة...</option>
+                </select>
+                <p class="field-error is-hidden" id="error-siblings-count" role="alert"></p>
+              </div>
+            </div>
+
+            <!-- 10. المعونة الوطنية أو الدعم التكميلي -->
+            <div class="question-block" id="block-aid">
+              <span class="question-label" id="label-aid">
+                <span class="step-index tabular-nums" data-step="aid">10.</span>
+                <span>هل تستفيد من المعونة الوطنية أو الدعم التكميلي؟</span>
+              </span>
+              <div class="choice-grid" role="radiogroup" aria-labelledby="label-aid">
+                <label class="choice-option">
+                  <input type="radio" name="hasAid" value="yes" />
+                  <span class="choice-card">نعم</span>
+                </label>
+                <label class="choice-option">
+                  <input type="radio" name="hasAid" value="no" />
+                  <span class="choice-card">لا</span>
+                </label>
+              </div>
+              <p class="field-error is-hidden" id="error-aid" role="alert"></p>
+            </div>
+
+            <!-- 11. الحالة الإنسانية (اختيارية) -->
+            <div class="question-block" id="block-humanitarian">
+              <label class="question-label" for="humanitarian-select">
+                <span class="step-index tabular-nums" data-step="humanitarian">11.</span>
+                <span>الحالة الإنسانية <span class="optional-tag">(اختيارية)</span></span>
+              </label>
+              <select id="humanitarian-select" name="humanitarianCase" class="field-control"></select>
+              <p class="field-hint" id="humanitarian-note"></p>
+            </div>
+
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary" id="calculate-btn">احسب النقاط</button>
+              <button type="button" class="btn btn-secondary" id="reset-btn">مسح البيانات</button>
+            </div>
+          </form>
+        </section>
+
+        <!-- عمود النتيجة والتفاصيل -->
+        <aside class="panel result-panel-wrapper" aria-labelledby="result-heading" aria-live="polite">
+          <div class="result-panel">
+            <div>
+              <h2 class="panel-heading" id="result-heading">تفاصيل احتساب النقاط</h2>
+              <p class="panel-subheading">تظهر النتيجة النهائية وتفصيل كل بند فور اكتمال البيانات بشكل صحيح.</p>
+            </div>
+
+            <div id="result-empty" class="result-empty">
+              أكمل الحقول المطلوبة واضغط على <strong>احسب النقاط</strong> لعرض النتيجة التفصيلية.
+            </div>
+
+            <div id="result-error-banner" class="result-error-banner is-hidden" role="alert">
+              <strong>تعذر احتساب النتيجة بسبب البيانات التالية:</strong>
+              <ul id="result-error-list"></ul>
+            </div>
+
+            <div id="result-output" class="is-hidden">
+              <div class="result-summary-hero">
+                <p class="result-hero-kicker" id="result-total-label">المجموع الكلي التقديري</p>
+                <p class="result-hero-score tabular-nums" id="result-total-value">
+                  0 <span class="result-hero-scale" id="result-total-scale">من 1000</span>
+                </p>
+                <div id="result-base-separate" class="result-base-separate is-hidden">
+                  <span>المجموع الأساسي (بدون الحالة الإنسانية):</span>
+                  <strong class="tabular-nums" id="result-base-value">0 من 1000</strong>
+                </div>
+                <div id="result-incomplete-alert" class="result-incomplete-alert is-hidden"></div>
+              </div>
+
+              <ul class="breakdown-list" id="breakdown-list"></ul>
+
+              <div class="result-meta-summary" id="result-meta-summary"></div>
+
+              <div class="result-actions">
+                <button type="button" class="btn btn-gold" id="print-btn">طباعة النتيجة</button>
+                <button type="button" class="btn btn-secondary" id="result-reset-btn">مسح البيانات</button>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <!-- قسم شروط أهلية الطالب القابل للطي -->
+      <section class="eligibility-section" aria-labelledby="eligibility-heading">
+        <button
+          type="button"
+          class="eligibility-toggle"
+          id="eligibility-toggle"
+          aria-expanded="false"
+          aria-controls="eligibility-content"
+        >
+          <span id="eligibility-heading">شروط أهلية الطالب</span>
+          <svg
+            class="toggle-chevron"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <polyline points="6 9 12 15 18 9"></polyline>
+          </svg>
+        </button>
+        <div class="eligibility-content is-hidden" id="eligibility-content">
+          <ol class="eligibility-list" id="eligibility-list"></ol>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="footer-inner">
+        <!-- يمكن استبدال الشعارين أدناه بملفات صور رسمية عند الحاجة -->
+        <div class="footer-logos">
+          <div class="partner-logo" aria-label="لجنة كلية الهندسة">
+            <svg viewBox="0 0 48 48" fill="none" aria-hidden="true">
+              <rect x="2" y="2" width="44" height="44" rx="10" fill="#FFF9EF" stroke="#960112" stroke-width="2" />
+              <circle cx="24" cy="24" r="10" stroke="#5E000B" stroke-width="2.2" />
+              <path d="M24 10V14M24 34V38M10 24H14M34 24H38M14.1 14.1L16.9 16.9M31.1 31.1L33.9 33.9M33.9 14.1L31.1 16.9M16.9 31.1L14.1 33.9" stroke="#FFA800" stroke-width="2.2" stroke-linecap="round" />
+              <circle cx="24" cy="24" r="3.5" fill="#960112" />
+            </svg>
+            <span class="partner-logo-name" id="logo-eng-name">لجنة كلية الهندسة</span>
+          </div>
+
+          <div class="partner-logo" aria-label="التجمع الشبابي تشارك">
+            <svg viewBox="0 0 48 48" fill="none" aria-hidden="true">
+              <rect x="2" y="2" width="44" height="44" rx="10" fill="#FFF9EF" stroke="#960112" stroke-width="2" />
+              <circle cx="19" cy="24" r="8" stroke="#960112" stroke-width="2.4" />
+              <circle cx="29" cy="24" r="8" stroke="#FFA800" stroke-width="2.4" />
+              <circle cx="24" cy="16" r="3" fill="#5E000B" />
+            </svg>
+            <span class="partner-logo-name" id="logo-tasharak-name">التجمع الشبابي تشارك</span>
+          </div>
+        </div>
+        <p class="footer-credit" id="footer-credit">إعداد لجنة كلية الهندسة والتجمع الشبابي تشارك</p>
+      </div>
+    </footer>
+
+    <script src="./data.js" defer></script>
+    <script src="./app.js" defer></script>
+  </body>
+</html>

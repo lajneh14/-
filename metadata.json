@@ -1,0 +1,6 @@
+{
+  "name": "حاسبة نقاط المنح والقروض الداخلية",
+  "description": "أداة تقديرية وتوعوية مستقلة لحساب نقاط المنح والقروض الداخلية لطلبة الجامعات والكليات الحكومية في الأردن.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
