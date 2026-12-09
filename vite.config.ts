@@ -25,17 +25,14 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
-          const staticFiles = ['style.css', 'data.js', 'app.js'];
-          for (const file of staticFiles) {
-            const srcFile = path.resolve(__dirname, file);
-            const destFile = path.resolve(distDir, file);
-            if (fs.existsSync(distDir) && fs.existsSync(srcFile)) {
-              fs.copyFileSync(srcFile, destFile);
-            }
-          }
         },
       },
     ],
+    build: {
+      sourcemap: false,
+      minify: 'esbuild' as const,
+      cssMinify: true,
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

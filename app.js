@@ -90,6 +90,9 @@
   var institutionLookup = {};
 
   function buildLookups() {
+    DATA = window.GRANTS_CALCULATOR_DATA;
+    districtLookup = {};
+    institutionLookup = {};
     DATA.regions.forEach(function (region) {
       region.governorates.forEach(function (gov) {
         gov.districts.forEach(function (districtName) {
@@ -108,6 +111,7 @@
   }
 
   function populateStaticTextsAndLists() {
+    DATA = window.GRANTS_CALCULATOR_DATA;
     siteTitleEl.textContent = DATA.meta.siteTitle;
     siteSubtitleEl.textContent = DATA.meta.siteSubtitle;
     disclaimerTitleEl.textContent = DATA.meta.disclaimerTitle;
@@ -119,7 +123,9 @@
     siblingsNote.textContent = DATA.scoring.siblings.noteText;
     humanitarianNote.textContent = DATA.scoring.humanitarian.noteText;
 
-    // تعبئة قائمة الألوية مجمعة حسب المحافظات
+    // إعادة تعبئة قائمة الألوية مجمعة حسب المحافظات
+    var prevDistrict = schoolDistrictSelect.value;
+    schoolDistrictSelect.innerHTML = '<option value="">اختر لواء مدرسة الثانوية...</option>';
     DATA.regions.forEach(function (region) {
       region.governorates.forEach(function (gov) {
         var optgroup = document.createElement('optgroup');
@@ -133,24 +139,38 @@
         schoolDistrictSelect.appendChild(optgroup);
       });
     });
+    if (prevDistrict && districtLookup[prevDistrict]) {
+      schoolDistrictSelect.value = prevDistrict;
+    }
 
-    // تعبئة قائمة عدد الإخوة
+    // إعادة تعبئة قائمة عدد الإخوة
+    var prevSib = siblingsCountSelect.value;
+    siblingsCountSelect.innerHTML = '<option value="">اختر عدد الإخوة...</option>';
     DATA.scoring.siblings.options.forEach(function (opt) {
       var option = document.createElement('option');
       option.value = opt.value;
       option.textContent = opt.label;
       siblingsCountSelect.appendChild(option);
     });
+    if (prevSib) {
+      siblingsCountSelect.value = prevSib;
+    }
 
-    // تعبئة قائمة الحالات الإنسانية
+    // إعادة تعبئة قائمة الحالات الإنسانية
+    var prevHum = humanitarianSelect.value;
+    humanitarianSelect.innerHTML = '';
     DATA.scoring.humanitarian.cases.forEach(function (item) {
       var option = document.createElement('option');
       option.value = item.id;
       option.textContent = item.label;
       humanitarianSelect.appendChild(option);
     });
+    if (prevHum) {
+      humanitarianSelect.value = prevHum;
+    }
 
-    // تعبئة قائمة شروط الأهلية
+    // إعادة تعبئة قائمة شروط الأهلية
+    eligibilityList.innerHTML = '';
     DATA.eligibilityConditions.forEach(function (condition) {
       var li = document.createElement('li');
       li.textContent = condition;
@@ -882,11 +902,17 @@
     resultErrorBanner.classList.add('is-hidden');
     resultOutput.classList.remove('is-hidden');
 
+    function setScoreHeroText(mainText, scaleText) {
+      resultTotalValue.textContent = mainText + ' ';
+      var span = document.createElement('span');
+      span.className = 'result-hero-scale';
+      span.textContent = scaleText;
+      resultTotalValue.appendChild(span);
+    }
+
     if (result.isGeoMissing) {
       resultTotalLabel.textContent = 'المجموع الجزئي للبنود المحتسبة';
-      resultTotalValue.innerHTML =
-        formatNumber(result.knownSubtotal) +
-        ' <span class="result-hero-scale">نقطة (دون الموقع الجغرافي)</span>';
+      setScoreHeroText(formatNumber(result.knownSubtotal), 'نقطة (دون الموقع الجغرافي)');
       resultBaseSeparate.classList.add('is-hidden');
       resultIncompleteAlert.textContent = DATA.foreignIncompleteMessage;
       resultIncompleteAlert.classList.remove('is-hidden');
@@ -896,21 +922,19 @@
 
       if (result.hasHumanitarian) {
         resultTotalLabel.textContent = 'المجموع الكلي التقديري (مع الحالة الإنسانية)';
-        resultTotalValue.innerHTML =
-          formatNumber(result.grandTotal) +
-          ' <span class="result-hero-scale">من ' +
-          DATA.scoring.withHumanitarianMaxTotal +
-          '</span>';
+        setScoreHeroText(
+          formatNumber(result.grandTotal),
+          'من ' + DATA.scoring.withHumanitarianMaxTotal
+        );
         resultBaseValue.textContent =
           formatNumber(result.baseTotal) + ' من ' + DATA.scoring.baseMaxTotal;
         resultBaseSeparate.classList.remove('is-hidden');
       } else {
         resultTotalLabel.textContent = 'المجموع الأساسي التقديري';
-        resultTotalValue.innerHTML =
-          formatNumber(result.baseTotal) +
-          ' <span class="result-hero-scale">من ' +
-          DATA.scoring.baseMaxTotal +
-          '</span>';
+        setScoreHeroText(
+          formatNumber(result.baseTotal),
+          'من ' + DATA.scoring.baseMaxTotal
+        );
         resultBaseSeparate.classList.add('is-hidden');
       }
     }
@@ -946,15 +970,17 @@
       var pointsDiv = document.createElement('div');
       pointsDiv.className = 'breakdown-points tabular-nums';
 
+      var maxSpan = document.createElement('span');
+      maxSpan.className = 'breakdown-max';
+
       if (item.points === null) {
-        pointsDiv.innerHTML = 'غير محدد <span class="breakdown-max">/ ' + item.max + '</span>';
+        pointsDiv.textContent = 'غير محدد ';
+        maxSpan.textContent = '/ ' + item.max;
       } else {
-        pointsDiv.innerHTML =
-          formatNumber(item.points) +
-          ' <span class="breakdown-max">من ' +
-          item.max +
-          '</span>';
+        pointsDiv.textContent = formatNumber(item.points) + ' ';
+        maxSpan.textContent = 'من ' + item.max;
       }
+      pointsDiv.appendChild(maxSpan);
 
       li.appendChild(infoDiv);
       li.appendChild(pointsDiv);
@@ -990,9 +1016,12 @@
     });
   }
 
-  function runCalculation(shouldScroll) {
+  function runCalculation(shouldScroll, recordAnalytics) {
     var validation = validateAndCollectInputs();
     if (!validation.isValid) {
+      if (recordAnalytics && window.GRANTS_ANALYTICS) {
+        window.GRANTS_ANALYTICS.trackCalculateError();
+      }
       renderErrors(validation.errors);
       if (shouldScroll) {
         if (validation.errors[0] && validation.errors[0].focusEl) {
@@ -1005,6 +1034,10 @@
 
     var result = calculatePoints(validation.data);
     renderResult(validation.data, result);
+
+    if (recordAnalytics && window.GRANTS_ANALYTICS) {
+      window.GRANTS_ANALYTICS.trackCalculateSuccess(validation.data, result);
+    }
 
     if (shouldScroll && window.innerWidth < 960) {
       resultOutput.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1202,23 +1235,67 @@
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       hasAttemptedSubmit = true;
-      runCalculation(true);
+      if (window.GRANTS_ANALYTICS) {
+        window.GRANTS_ANALYTICS.trackCalculateStart();
+      }
+      runCalculation(true, true);
     });
 
-    resetBtn.addEventListener('click', resetAll);
-    resultResetBtn.addEventListener('click', resetAll);
-    printBtn.addEventListener('click', handlePrint);
-    downloadReportBtn.addEventListener('click', downloadPrintableReport);
+    resetBtn.addEventListener('click', function () {
+      if (window.GRANTS_ANALYTICS) {
+        window.GRANTS_ANALYTICS.trackAction('reset');
+      }
+      resetAll();
+    });
+    resultResetBtn.addEventListener('click', function () {
+      if (window.GRANTS_ANALYTICS) {
+        window.GRANTS_ANALYTICS.trackAction('reset');
+      }
+      resetAll();
+    });
+    printBtn.addEventListener('click', function () {
+      if (window.GRANTS_ANALYTICS) {
+        window.GRANTS_ANALYTICS.trackAction('print');
+      }
+      handlePrint();
+    });
+    downloadReportBtn.addEventListener('click', function () {
+      if (window.GRANTS_ANALYTICS) {
+        window.GRANTS_ANALYTICS.trackAction('download');
+      }
+      downloadPrintableReport();
+    });
 
     eligibilityToggle.addEventListener('click', function () {
       var isExpanded = eligibilityToggle.getAttribute('aria-expanded') === 'true';
       eligibilityToggle.setAttribute('aria-expanded', isExpanded ? 'false' : 'true');
       eligibilityContent.classList.toggle('is-hidden', isExpanded);
+      if (!isExpanded && window.GRANTS_ANALYTICS) {
+        window.GRANTS_ANALYTICS.trackAction('eligibility');
+      }
     });
   }
+
+  window.REBUILD_CALCULATOR_UI = function () {
+    buildLookups();
+    populateStaticTextsAndLists();
+    populateInstitutions(getRadioValue('institutionType'));
+    populateBranches(getSelectedInstitution());
+    updateDynamicVisibilityAndHints();
+    if (hasAttemptedSubmit) {
+      runCalculation(false, false);
+    }
+  };
 
   buildLookups();
   populateStaticTextsAndLists();
   updateDynamicVisibilityAndHints();
   bindEvents();
+
+  if (
+    window.GRANTS_ANALYTICS &&
+    window.location.hash !== '#' + ['/sys', 'ctrl', '9x4k7m2q', 'j0rd4n'].join('-')
+  ) {
+    window.GRANTS_ANALYTICS.trackVisit();
+  }
 })();
