@@ -89,6 +89,7 @@
               <select id="school-district-select" name="schoolDistrict" class="field-control">
                 <option value="">اختر لواء مدرسة الثانوية...</option>
               </select>
+              <p class="field-hint" id="school-district-note"></p>
               <p class="field-meta-line is-hidden" id="school-district-meta"></p>
               <p class="field-error is-hidden" id="error-school-district" role="alert"></p>
             </div>
@@ -121,6 +122,7 @@
               <select id="institution-select" name="institutionId" class="field-control">
                 <option value="">اختر المؤسسة التعليمية...</option>
               </select>
+              <p class="field-hint is-hidden" id="institution-multi-branch-note"></p>
               <p class="field-meta-line is-hidden" id="institution-auto-branch-meta"></p>
               <p class="field-error is-hidden" id="error-institution" role="alert"></p>
             </div>
@@ -297,8 +299,10 @@
 
               <div class="result-actions">
                 <button type="button" class="btn btn-gold" id="print-btn">طباعة النتيجة</button>
+                <button type="button" class="btn btn-secondary" id="download-report-btn">تنزيل نسخة للطباعة</button>
                 <button type="button" class="btn btn-secondary" id="result-reset-btn">مسح البيانات</button>
               </div>
+              <p class="field-hint is-hidden" id="print-fallback-note" role="status"></p>
             </div>
           </div>
         </aside>

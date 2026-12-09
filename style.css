@@ -764,6 +764,10 @@ select.field-control {
     grid-template-columns: 1fr;
   }
 
+  .result-panel-wrapper {
+    position: static !important;
+  }
+
   .panel,
   .disclaimer-box {
     box-shadow: none;

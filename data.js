@@ -12,6 +12,12 @@ window.GRANTS_CALCULATOR_DATA = {
     footerLine: 'إعداد لجنة كلية الهندسة والتجمع الشبابي تشارك',
     engineeringCommitteeName: 'لجنة كلية الهندسة',
     tasharakName: 'التجمع الشبابي تشارك',
+    schoolDistrictNote:
+      'ملاحظة: اللواء المطلوب هو لواء مدرسة الثانوية (المكتوب على شهادة الثانوية العامة).',
+    multiBranchGeneralNote:
+      'تنويه: تتوفر أكثر من فرع لكل من الجامعة الأردنية والجامعة الألمانية الأردنية، وسيظهر اختيار الفرع عند تحديدهما.',
+    multiBranchSelectedNote:
+      'تنويه: لهذه الجامعة أكثر من فرع، يرجى تحديد الفرع في السؤال التالي.',
   },
 
   // قيمة الموقع الجغرافي للشهادة غير الأردنية (لم تُعتمد قاعدة نقاط موقع بعد)
@@ -183,7 +189,7 @@ window.GRANTS_CALCULATOR_DATA = {
       name: 'الجامعة الأردنية',
       category: 'university',
       subCategoryLabel: 'جامعة حكومية',
-      affiliation: 'مستقلة',
+      affiliation: '',
       branches: [
         {
           id: 'ju-main',
@@ -210,7 +216,7 @@ window.GRANTS_CALCULATOR_DATA = {
       name: 'جامعة اليرموك',
       category: 'university',
       subCategoryLabel: 'جامعة حكومية',
-      affiliation: 'مستقلة',
+      affiliation: '',
       branches: [
         {
           id: 'yu-main',
@@ -228,7 +234,7 @@ window.GRANTS_CALCULATOR_DATA = {
       name: 'جامعة مؤتة',
       category: 'university',
       subCategoryLabel: 'جامعة حكومية',
-      affiliation: 'مستقلة',
+      affiliation: '',
       branches: [
         {
           id: 'mutah-main',
@@ -246,7 +252,7 @@ window.GRANTS_CALCULATOR_DATA = {
       name: 'جامعة العلوم والتكنولوجيا الأردنية',
       category: 'university',
       subCategoryLabel: 'جامعة حكومية',
-      affiliation: 'مستقلة',
+      affiliation: '',
       branches: [
         {
           id: 'just-main',
@@ -264,7 +270,7 @@ window.GRANTS_CALCULATOR_DATA = {
       name: 'الجامعة الهاشمية',
       category: 'university',
       subCategoryLabel: 'جامعة حكومية',
-      affiliation: 'مستقلة',
+      affiliation: '',
       branches: [
         {
           id: 'hu-main',
@@ -282,7 +288,7 @@ window.GRANTS_CALCULATOR_DATA = {
       name: 'جامعة آل البيت',
       category: 'university',
       subCategoryLabel: 'جامعة حكومية',
-      affiliation: 'مستقلة',
+      affiliation: '',
       branches: [
         {
           id: 'aabu-main',
@@ -300,7 +306,7 @@ window.GRANTS_CALCULATOR_DATA = {
       name: 'جامعة البلقاء التطبيقية',
       category: 'university',
       subCategoryLabel: 'جامعة حكومية',
-      affiliation: 'مستقلة',
+      affiliation: '',
       branches: [
         {
           id: 'bau-main',
@@ -318,7 +324,7 @@ window.GRANTS_CALCULATOR_DATA = {
       name: 'جامعة الحسين بن طلال',
       category: 'university',
       subCategoryLabel: 'جامعة حكومية',
-      affiliation: 'مستقلة',
+      affiliation: '',
       branches: [
         {
           id: 'ahu-main',
@@ -336,7 +342,7 @@ window.GRANTS_CALCULATOR_DATA = {
       name: 'جامعة الطفيلة التقنية',
       category: 'university',
       subCategoryLabel: 'جامعة حكومية',
-      affiliation: 'مستقلة',
+      affiliation: '',
       branches: [
         {
           id: 'ttu-main',
@@ -354,7 +360,7 @@ window.GRANTS_CALCULATOR_DATA = {
       name: 'الجامعة الألمانية الأردنية',
       category: 'university',
       subCategoryLabel: 'جامعة حكومية',
-      affiliation: 'مستقلة',
+      affiliation: '',
       branches: [
         {
           id: 'gju-arch',
@@ -689,7 +695,7 @@ window.GRANTS_CALCULATOR_DATA = {
       name: 'كلية المركز الجغرافي الملكي الأردني للعلوم المساحية والجيومكانية',
       category: 'college',
       subCategoryLabel: 'كلية حكومية',
-      affiliation: 'مستقلة',
+      affiliation: '',
       branches: [
         {
           id: 'rjgc-college-main',
@@ -747,7 +753,7 @@ window.GRANTS_CALCULATOR_DATA = {
       name: 'أكاديمية الأمير الحسين بن عبدالله الثاني للحماية المدنية',
       category: 'college',
       subCategoryLabel: 'أكاديمية',
-      affiliation: 'مستقلة',
+      affiliation: '',
       branches: [
         {
           id: 'civil-defense-academy-main',

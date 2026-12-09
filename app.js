@@ -33,7 +33,9 @@
 
   // النصوص الإرشادية والوصفية
   var foreignDistrictNote = document.getElementById('foreign-district-note');
+  var schoolDistrictNote = document.getElementById('school-district-note');
   var schoolDistrictMeta = document.getElementById('school-district-meta');
+  var institutionMultiBranchNote = document.getElementById('institution-multi-branch-note');
   var institutionAutoBranchMeta = document.getElementById('institution-auto-branch-meta');
   var branchMeta = document.getElementById('branch-meta');
   var gpaFieldTitle = document.getElementById('gpa-field-title');
@@ -72,6 +74,8 @@
   var resetBtn = document.getElementById('reset-btn');
   var resultResetBtn = document.getElementById('result-reset-btn');
   var printBtn = document.getElementById('print-btn');
+  var downloadReportBtn = document.getElementById('download-report-btn');
+  var printFallbackNote = document.getElementById('print-fallback-note');
 
   // قسم شروط الأهلية القابل للطي
   var eligibilityToggle = document.getElementById('eligibility-toggle');
@@ -80,6 +84,8 @@
 
   // حالة التفاعل
   var hasAttemptedSubmit = false;
+  var lastRenderedInput = null;
+  var lastRenderedResult = null;
   var districtLookup = {};
   var institutionLookup = {};
 
@@ -109,6 +115,7 @@
     footerCreditEl.textContent = DATA.meta.footerLine;
     logoEngNameEl.textContent = DATA.meta.engineeringCommitteeName;
     logoTasharakNameEl.textContent = DATA.meta.tasharakName;
+    schoolDistrictNote.textContent = DATA.meta.schoolDistrictNote;
     siblingsNote.textContent = DATA.scoring.siblings.noteText;
     humanitarianNote.textContent = DATA.scoring.humanitarian.noteText;
 
@@ -295,7 +302,13 @@
     filtered.forEach(function (inst) {
       var option = document.createElement('option');
       option.value = inst.id;
-      option.textContent = inst.name + ' (' + inst.affiliation + ')';
+      var label = inst.name;
+      if (inst.branches.length > 1) {
+        label += ' (لها أكثر من فرع)';
+      } else if (inst.affiliation) {
+        label += ' (' + inst.affiliation + ')';
+      }
+      option.textContent = label;
       institutionSelect.appendChild(option);
     });
 
@@ -386,6 +399,18 @@
     }
 
     var inst = getSelectedInstitution();
+    if (institutionType === 'university') {
+      if (inst && inst.branches.length > 1) {
+        institutionMultiBranchNote.textContent = DATA.meta.multiBranchSelectedNote;
+      } else {
+        institutionMultiBranchNote.textContent = DATA.meta.multiBranchGeneralNote;
+      }
+      institutionMultiBranchNote.classList.remove('is-hidden');
+    } else {
+      institutionMultiBranchNote.textContent = '';
+      institutionMultiBranchNote.classList.add('is-hidden');
+    }
+
     if (inst && inst.branches.length > 1) {
       blockBranch.classList.remove('is-hidden');
       institutionAutoBranchMeta.classList.add('is-hidden');
@@ -831,6 +856,10 @@
   }
 
   function renderErrors(errors) {
+    lastRenderedInput = null;
+    lastRenderedResult = null;
+    printFallbackNote.classList.add('is-hidden');
+    printFallbackNote.textContent = '';
     resultEmpty.classList.add('is-hidden');
     resultOutput.classList.add('is-hidden');
     resultErrorList.innerHTML = '';
@@ -845,6 +874,10 @@
   }
 
   function renderResult(input, result) {
+    lastRenderedInput = input;
+    lastRenderedResult = result;
+    printFallbackNote.classList.add('is-hidden');
+    printFallbackNote.textContent = '';
     resultEmpty.classList.add('is-hidden');
     resultErrorBanner.classList.add('is-hidden');
     resultOutput.classList.remove('is-hidden');
@@ -978,14 +1011,148 @@
     }
   }
 
+  function escapeHtml(text) {
+    return String(text)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function downloadPrintableReport() {
+    if (!lastRenderedInput || !lastRenderedResult) {
+      return;
+    }
+
+    var input = lastRenderedInput;
+    var result = lastRenderedResult;
+    var items = [
+      result.academic,
+      result.siblings,
+      result.aid,
+      result.geographic,
+      result.humanitarian,
+    ];
+
+    var rowsHtml = items
+      .map(function (item) {
+        var ptsText =
+          item.points === null
+            ? 'غير محدد / ' + item.max
+            : formatNumber(item.points) + ' من ' + item.max;
+        return (
+          '<tr>' +
+          '<td><strong>' + escapeHtml(item.title) + '</strong><div class="sub">' + escapeHtml(item.detail) + '</div></td>' +
+          '<td class="num">' + escapeHtml(ptsText) + '</td>' +
+          '</tr>'
+        );
+      })
+      .join('');
+
+    var totalLine = '';
+    if (result.isGeoMissing) {
+      totalLine =
+        '<p class="total">' + escapeHtml(DATA.foreignIncompleteMessage) + '</p>' +
+        '<p>المجموع الجزئي للبنود المحتسبة: <strong>' + escapeHtml(formatNumber(result.knownSubtotal)) + '</strong></p>';
+    } else if (result.hasHumanitarian) {
+      totalLine =
+        '<p class="total">المجموع الكلي التقديري: <strong>' + escapeHtml(formatNumber(result.grandTotal)) + ' من ' + DATA.scoring.withHumanitarianMaxTotal + '</strong></p>' +
+        '<p>المجموع الأساسي (بدون الحالة الإنسانية): <strong>' + escapeHtml(formatNumber(result.baseTotal)) + ' من ' + DATA.scoring.baseMaxTotal + '</strong></p>';
+    } else {
+      totalLine =
+        '<p class="total">المجموع الأساسي التقديري: <strong>' + escapeHtml(formatNumber(result.baseTotal)) + ' من ' + DATA.scoring.baseMaxTotal + '</strong></p>';
+    }
+
+    var certLabel =
+      input.certificateType === 'jordanian'
+        ? 'أردنية (لواء ' + input.schoolDistrictObj.district + ')'
+        : 'غير أردنية (' + DATA.foreignVirtualDistrict.name + ')';
+    var statusLabel = input.studentStatus === 'freshman' ? 'مستجد' : 'غير مستجد';
+
+    var htmlDoc =
+      '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="UTF-8" />' +
+      '<title>' + escapeHtml(DATA.meta.siteTitle) + '</title>' +
+      '<style>' +
+      'body{font-family:Tahoma,Arial,sans-serif;background:#FFF9EF;color:#23080B;margin:24px;line-height:1.7;}' +
+      '.card{max-width:760px;margin:0 auto;background:#fff;border:1px solid #d9c7c9;border-radius:12px;padding:24px;}' +
+      'h1{margin:0 0 6px;color:#5E000B;font-size:22px;}' +
+      '.note{background:#FDF5E6;border:1px solid #FFA800;padding:12px;border-radius:8px;font-size:13px;margin:14px 0;}' +
+      '.hero{background:#960112;color:#fff;padding:16px;border-radius:8px;margin:16px 0;}' +
+      '.total{font-size:20px;margin:0 0 6px;}' +
+      'table{width:100%;border-collapse:collapse;margin-top:12px;}' +
+      'td{padding:10px 8px;border-bottom:1px solid #eee;vertical-align:top;}' +
+      'td.num{text-align:left;white-space:nowrap;font-weight:bold;color:#5E000B;}' +
+      '.sub{font-size:12px;color:#5C3A3E;margin-top:2px;}' +
+      '.meta{font-size:13px;color:#5C3A3E;margin-top:14px;background:#FDF5E6;padding:10px 12px;border-radius:8px;}' +
+      '.footer{margin-top:18px;font-size:12px;color:#5C3A3E;text-align:center;}' +
+      '.print-trigger{margin-top:14px;padding:10px 18px;background:#960112;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:14px;}' +
+      '@media print{body{background:#fff;margin:0;}.card{border:none;}.print-trigger{display:none;}}' +
+      '</style></head><body><div class="card">' +
+      '<h1>' + escapeHtml(DATA.meta.siteTitle) + '</h1>' +
+      '<div class="note"><strong>' + escapeHtml(DATA.meta.disclaimerTitle) + ':</strong> ' + escapeHtml(DATA.meta.disclaimerText) + '</div>' +
+      '<div class="hero">' + totalLine + '</div>' +
+      '<table>' + rowsHtml + '</table>' +
+      '<div class="meta">' +
+      '<div>الشهادة الثانوية: ' + escapeHtml(certLabel) + '</div>' +
+      '<div>المؤسسة: ' + escapeHtml(input.institution.name) + ' — الفرع: ' + escapeHtml(input.branch.name) + ' (لواء ' + escapeHtml(input.branch.district) + ')</div>' +
+      '<div>حالة الطالب: ' + escapeHtml(statusLabel) + '</div>' +
+      '</div>' +
+      '<button class="print-trigger" onclick="window.print()">طباعة هذه الصفحة</button>' +
+      '<div class="footer">' + escapeHtml(DATA.meta.footerLine) + '</div>' +
+      '</div></body></html>';
+
+    var blob = new Blob([htmlDoc], { type: 'text/html;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement('a');
+    link.href = url;
+    link.download = 'نتيجة-حاسبة-المنح-والقروض.html';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(function () {
+      URL.revokeObjectURL(url);
+    }, 1000);
+  }
+
+  function handlePrint() {
+    printFallbackNote.classList.add('is-hidden');
+    printFallbackNote.textContent = '';
+
+    var printTriggered = false;
+    function onBeforePrint() {
+      printTriggered = true;
+    }
+
+    window.addEventListener('beforeprint', onBeforePrint, { once: true });
+
+    try {
+      window.print();
+    } catch (e) {
+      printTriggered = false;
+    }
+
+    setTimeout(function () {
+      window.removeEventListener('beforeprint', onBeforePrint);
+      if (!printTriggered) {
+        printFallbackNote.textContent =
+          'تعذر فتح نافذة الطباعة من داخل هذا المتصفح أو نافذة المعاينة؛ استخدم زر «تنزيل نسخة للطباعة» لحفظ النتيجة وطباعتها.';
+        printFallbackNote.classList.remove('is-hidden');
+      }
+    }, 350);
+  }
+
   function resetAll() {
     hasAttemptedSubmit = false;
+    lastRenderedInput = null;
+    lastRenderedResult = null;
     form.reset();
     populateInstitutions('');
     populateBranches(null);
     clearFieldErrors();
     updateDynamicVisibilityAndHints();
 
+    printFallbackNote.classList.add('is-hidden');
+    printFallbackNote.textContent = '';
     resultErrorBanner.classList.add('is-hidden');
     resultOutput.classList.add('is-hidden');
     resultEmpty.classList.remove('is-hidden');
@@ -1040,9 +1207,8 @@
 
     resetBtn.addEventListener('click', resetAll);
     resultResetBtn.addEventListener('click', resetAll);
-    printBtn.addEventListener('click', function () {
-      window.print();
-    });
+    printBtn.addEventListener('click', handlePrint);
+    downloadReportBtn.addEventListener('click', downloadPrintableReport);
 
     eligibilityToggle.addEventListener('click', function () {
       var isExpanded = eligibilityToggle.getAttribute('aria-expanded') === 'true';
