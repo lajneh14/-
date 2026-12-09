@@ -60,8 +60,70 @@ body {
   border: 0;
 }
 
+#public-shell {
+  position: relative;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow-x: hidden;
+}
+
+.site-watermark {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  user-select: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.site-watermark-grid {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 90px;
+  transform: rotate(-18deg);
+  opacity: 0.065;
+}
+
+.site-watermark-stamp {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.site-watermark-logos {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 28px;
+}
+
+.site-watermark-logos img {
+  height: 76px;
+  width: auto;
+  max-width: 140px;
+  object-fit: contain;
+  filter: grayscale(15%);
+}
+
+.site-watermark-text {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--color-primary-dark);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
 /* الشريط العلوي */
 .site-header {
+  position: relative;
+  z-index: 1;
   background: linear-gradient(135deg, var(--color-primary-dark) 0%, var(--color-primary) 100%);
   color: #FFFFFF;
   border-bottom: 3px solid var(--color-gold);
@@ -93,6 +155,8 @@ body {
 
 /* الحاوية الرئيسية */
 .page-container {
+  position: relative;
+  z-index: 1;
   max-width: 1180px;
   margin: 0 auto;
   padding: 18px 16px 40px;
@@ -103,7 +167,7 @@ body {
 
 /* تنويه الموقع غير الرسمي */
 .disclaimer-box {
-  background-color: var(--color-surface);
+  background-color: rgba(255, 255, 255, 0.94);
   border: 1px solid rgba(255, 168, 0, 0.55);
   border-radius: var(--radius-md);
   padding: 16px 18px;
@@ -148,7 +212,7 @@ body {
 
 /* البطاقات الرئيسية */
 .panel {
-  background-color: var(--color-surface);
+  background-color: rgba(255, 255, 255, 0.94);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   padding: 20px 16px;
@@ -420,6 +484,62 @@ select.field-control {
   gap: 16px;
 }
 
+#result-output {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+}
+
+.result-watermark-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  user-select: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.result-watermark-stamp {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  transform: rotate(-18deg);
+  opacity: 0.085;
+}
+
+.result-watermark-logos {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+}
+
+.result-watermark-logos img {
+  height: 58px;
+  width: auto;
+  max-width: 110px;
+  object-fit: contain;
+}
+
+.result-watermark-text {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--color-primary-dark);
+  white-space: nowrap;
+}
+
+.print-cert-header {
+  display: none;
+}
+
+#result-output > :not(.result-watermark-layer) {
+  position: relative;
+  z-index: 1;
+}
+
 .result-empty {
   padding: 20px 14px;
   border: 1px dashed var(--color-border-strong);
@@ -557,7 +677,7 @@ select.field-control {
 
 .result-meta-summary {
   padding: 12px 14px;
-  background-color: var(--color-surface-subtle);
+  background-color: rgba(253, 245, 230, 0.72);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   font-size: 0.84rem;
@@ -583,7 +703,7 @@ select.field-control {
 
 /* قسم شروط أهلية الطالب القابل للطي */
 .eligibility-section {
-  background-color: var(--color-surface);
+  background-color: rgba(255, 255, 255, 0.94);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
@@ -655,9 +775,11 @@ select.field-control {
 
 /* التذييل والشعارات */
 .site-footer {
+  position: relative;
+  z-index: 1;
   margin-top: auto;
   border-top: 1px solid var(--color-border);
-  background-color: var(--color-surface);
+  background-color: rgba(255, 255, 255, 0.96);
   padding: 26px 16px;
 }
 
@@ -676,20 +798,30 @@ select.field-control {
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 24px;
+  gap: 28px;
 }
 
 .partner-logo {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 10px;
-  color: var(--color-primary-dark);
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background-color: #FFFFFF;
 }
 
-.partner-logo svg {
-  width: 44px;
-  height: 44px;
-  flex-shrink: 0;
+.partner-logo-img {
+  height: 68px;
+  width: auto;
+  max-width: 150px;
+  object-fit: contain;
+  display: block;
+}
+
+.partner-logo-img--wide {
+  height: 58px;
+  max-width: 170px;
 }
 
 .partner-logo-name {
@@ -738,9 +870,18 @@ select.field-control {
 
 /* تنسيقات الطباعة */
 @media print {
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
   body {
     background-color: #FFFFFF;
     color: #000000;
+  }
+
+  .site-watermark {
+    display: none !important;
   }
 
   .site-header {
@@ -772,6 +913,46 @@ select.field-control {
   .disclaimer-box {
     box-shadow: none;
     border: 1px solid #CCCCCC;
+    background-color: #FFFFFF !important;
+  }
+
+  .print-cert-header {
+    display: flex !important;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 12px;
+    margin-bottom: 12px;
+    border-bottom: 2px solid #960112;
+  }
+
+  .print-cert-logo {
+    height: 54px;
+    width: auto;
+    max-width: 120px;
+    object-fit: contain;
+  }
+
+  .print-cert-title-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 2px;
+  }
+
+  .print-cert-title {
+    font-size: 1rem;
+    color: #5E000B;
+  }
+
+  .print-cert-sub {
+    font-size: 0.78rem;
+    color: #5C3A3E;
+  }
+
+  .result-watermark-stamp {
+    opacity: 0.11 !important;
   }
 
   .result-summary-hero {

@@ -23,6 +23,24 @@
   </head>
   <body>
     <div id="public-shell">
+      <div class="site-watermark" aria-hidden="true">
+        <div class="site-watermark-grid">
+          <div class="site-watermark-stamp">
+            <div class="site-watermark-logos">
+              <img src="/assets/aistudio/1795908643005_0afe5ae3.png" alt="" />
+              <img src="/assets/aistudio/tasharak-logo-color_cf60f4ac.webp" alt="" />
+            </div>
+            <span class="site-watermark-text">لجنة كلية الهندسة • التجمع الشبابي تشارك</span>
+          </div>
+          <div class="site-watermark-stamp">
+            <div class="site-watermark-logos">
+              <img src="/assets/aistudio/1795908643005_0afe5ae3.png" alt="" />
+              <img src="/assets/aistudio/tasharak-logo-color_cf60f4ac.webp" alt="" />
+            </div>
+            <span class="site-watermark-text">لجنة كلية الهندسة • التجمع الشبابي تشارك</span>
+          </div>
+        </div>
+      </div>
       <header class="site-header">
       <div class="header-inner">
         <h1 class="site-title" id="site-title">حاسبة نقاط المنح والقروض الداخلية</h1>
@@ -80,14 +98,14 @@
               <p class="field-error is-hidden" id="error-certificate-type" role="alert"></p>
             </div>
 
-            <!-- 2. لواء مدرسة الثانوية (إذا كانت أردنية) -->
+            <!-- 2. لواء مدرسة الثانوية أو لواء مكان الإقامة الرسمي -->
             <div class="question-block is-hidden" id="block-school-district">
               <label class="question-label" for="school-district-select">
                 <span class="step-index tabular-nums">2.</span>
-                <span>لواء مدرسة الثانوية</span>
+                <span id="school-district-label-text">لواء مدرسة الثانوية</span>
               </label>
               <select id="school-district-select" name="schoolDistrict" class="field-control">
-                <option value="">اختر لواء مدرسة الثانوية...</option>
+                <option value="">اختر اللواء...</option>
               </select>
               <p class="field-hint" id="school-district-note"></p>
               <p class="field-meta-line is-hidden" id="school-district-meta"></p>
@@ -196,6 +214,7 @@
               <p class="field-hint" id="gpa-range-hint">
                 اختر نوع المؤسسة وحالة الطالب لعرض النطاق المسموح للمعدل.
               </p>
+              <p class="field-meta-line is-hidden" id="gpa-foreign-note"></p>
               <p class="field-error is-hidden" id="error-gpa" role="alert"></p>
             </div>
 
@@ -281,6 +300,25 @@
             </div>
 
             <div id="result-output" class="is-hidden">
+              <div class="result-watermark-layer" aria-hidden="true">
+                <div class="result-watermark-stamp">
+                  <div class="result-watermark-logos">
+                    <img src="/assets/aistudio/1795908643005_0afe5ae3.png" alt="" />
+                    <img src="/assets/aistudio/tasharak-logo-color_cf60f4ac.webp" alt="" />
+                  </div>
+                  <span class="result-watermark-text">لجنة كلية الهندسة • التجمع الشبابي تشارك</span>
+                </div>
+              </div>
+
+              <div class="print-cert-header" aria-hidden="true">
+                <img src="/assets/aistudio/1795908643005_0afe5ae3.png" alt="" class="print-cert-logo" />
+                <div class="print-cert-title-wrap">
+                  <strong class="print-cert-title">شهادة تقدير نقاط المنح والقروض الداخلية</strong>
+                  <span class="print-cert-sub">نتيجة تقديرية غير رسمية</span>
+                </div>
+                <img src="/assets/aistudio/tasharak-logo-color_cf60f4ac.webp" alt="" class="print-cert-logo" />
+              </div>
+
               <div class="result-summary-hero">
                 <p class="result-hero-kicker" id="result-total-label">المجموع الكلي التقديري</p>
                 <p class="result-hero-score tabular-nums" id="result-total-value">
@@ -339,26 +377,25 @@
 
     <footer class="site-footer">
       <div class="footer-inner">
-        <!-- يمكن استبدال الشعارين أدناه بملفات صور رسمية عند الحاجة -->
         <div class="footer-logos">
           <div class="partner-logo" aria-label="لجنة كلية الهندسة">
-            <svg viewBox="0 0 48 48" fill="none" aria-hidden="true">
-              <rect x="2" y="2" width="44" height="44" rx="10" fill="#FFF9EF" stroke="#960112" stroke-width="2" />
-              <circle cx="24" cy="24" r="10" stroke="#5E000B" stroke-width="2.2" />
-              <path d="M24 10V14M24 34V38M10 24H14M34 24H38M14.1 14.1L16.9 16.9M31.1 31.1L33.9 33.9M33.9 14.1L31.1 16.9M16.9 31.1L14.1 33.9" stroke="#FFA800" stroke-width="2.2" stroke-linecap="round" />
-              <circle cx="24" cy="24" r="3.5" fill="#960112" />
-            </svg>
-            <span class="partner-logo-name" id="logo-eng-name">لجنة كلية الهندسة</span>
+            <img
+              src="/assets/aistudio/1795908643005_0afe5ae3.png"
+              alt="شعار لجنة كلية الهندسة"
+              class="partner-logo-img"
+              loading="lazy"
+            />
+            <span class="partner-logo-name sr-only" id="logo-eng-name">لجنة كلية الهندسة</span>
           </div>
 
           <div class="partner-logo" aria-label="التجمع الشبابي تشارك">
-            <svg viewBox="0 0 48 48" fill="none" aria-hidden="true">
-              <rect x="2" y="2" width="44" height="44" rx="10" fill="#FFF9EF" stroke="#960112" stroke-width="2" />
-              <circle cx="19" cy="24" r="8" stroke="#960112" stroke-width="2.4" />
-              <circle cx="29" cy="24" r="8" stroke="#FFA800" stroke-width="2.4" />
-              <circle cx="24" cy="16" r="3" fill="#5E000B" />
-            </svg>
-            <span class="partner-logo-name" id="logo-tasharak-name">التجمع الشبابي تشارك</span>
+            <img
+              src="/assets/aistudio/tasharak-logo-color_cf60f4ac.webp"
+              alt="شعار التجمع الشبابي تشارك"
+              class="partner-logo-img partner-logo-img--wide"
+              loading="lazy"
+            />
+            <span class="partner-logo-name sr-only" id="logo-tasharak-name">التجمع الشبابي تشارك</span>
           </div>
         </div>
         <p class="footer-credit" id="footer-credit">إعداد لجنة كلية الهندسة والتجمع الشبابي تشارك</p>

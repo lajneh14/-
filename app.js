@@ -32,6 +32,7 @@
   var humanitarianSelect = document.getElementById('humanitarian-select');
 
   // النصوص الإرشادية والوصفية
+  var schoolDistrictLabelText = document.getElementById('school-district-label-text');
   var foreignDistrictNote = document.getElementById('foreign-district-note');
   var schoolDistrictNote = document.getElementById('school-district-note');
   var schoolDistrictMeta = document.getElementById('school-district-meta');
@@ -40,6 +41,7 @@
   var branchMeta = document.getElementById('branch-meta');
   var gpaFieldTitle = document.getElementById('gpa-field-title');
   var gpaRangeHint = document.getElementById('gpa-range-hint');
+  var gpaForeignNote = document.getElementById('gpa-foreign-note');
   var siblingsNote = document.getElementById('siblings-note');
   var humanitarianNote = document.getElementById('humanitarian-note');
 
@@ -123,9 +125,9 @@
     siblingsNote.textContent = DATA.scoring.siblings.noteText;
     humanitarianNote.textContent = DATA.scoring.humanitarian.noteText;
 
-    // إعادة تعبئة قائمة الألوية مجمعة حسب المحافظات
+    // إعادة تعبئة قائمة الألوية مجمعة حسب المحافظات والأقاليم
     var prevDistrict = schoolDistrictSelect.value;
-    schoolDistrictSelect.innerHTML = '<option value="">اختر لواء مدرسة الثانوية...</option>';
+    schoolDistrictSelect.innerHTML = '<option value="">اختر اللواء...</option>';
     DATA.regions.forEach(function (region) {
       region.governorates.forEach(function (gov) {
         var optgroup = document.createElement('optgroup');
@@ -380,11 +382,21 @@
     var majorType = getRadioValue('majorType');
     var hasSiblings = getRadioValue('hasSiblings');
 
-    // 1 و 2: نوع الشهادة ولواء المدرسة
-    if (certificateType === 'jordanian') {
+    // 1 و 2: نوع الشهادة واللواء المعتمد (لواء المدرسة للأردنية، أو لواء الإقامة الرسمي لغير الأردنية)
+    if (certificateType === 'jordanian' || certificateType === 'non_jordanian') {
       blockSchoolDistrict.classList.remove('is-hidden');
       foreignDistrictNote.classList.add('is-hidden');
       foreignDistrictNote.textContent = '';
+
+      if (certificateType === 'non_jordanian') {
+        schoolDistrictLabelText.textContent = 'لواء مكان الإقامة الرسمي للأسرة داخل الأردن';
+        schoolDistrictNote.textContent =
+          DATA.meta.foreignDistrictNote ||
+          'يُعتمد لواء مكان الإقامة الرسمي للأسرة داخل الأردن (المسجل في الأحوال المدنية/دفتر العائلة).';
+      } else {
+        schoolDistrictLabelText.textContent = 'لواء مدرسة الثانوية';
+        schoolDistrictNote.textContent = DATA.meta.schoolDistrictNote;
+      }
 
       var selectedDistrict = districtLookup[schoolDistrictSelect.value];
       if (selectedDistrict) {
@@ -395,15 +407,6 @@
         schoolDistrictMeta.textContent = '';
         schoolDistrictMeta.classList.add('is-hidden');
       }
-    } else if (certificateType === 'non_jordanian') {
-      blockSchoolDistrict.classList.add('is-hidden');
-      schoolDistrictSelect.value = '';
-      schoolDistrictMeta.classList.add('is-hidden');
-      foreignDistrictNote.textContent =
-        'تم تعيين "' +
-        DATA.foreignVirtualDistrict.name +
-        '" تلقائياً؛ ولا يتبع محافظة أو إقليماً.';
-      foreignDistrictNote.classList.remove('is-hidden');
     } else {
       blockSchoolDistrict.classList.add('is-hidden');
       foreignDistrictNote.classList.add('is-hidden');
@@ -487,7 +490,10 @@
 
     // 8: عنوان حقل المعدل والنطاق المسموح
     if (studentStatus === 'freshman') {
-      gpaFieldTitle.textContent = 'معدل الثانوية العامة';
+      gpaFieldTitle.textContent =
+        certificateType === 'non_jordanian'
+          ? 'معدل الثانوية العامة (بعد المعادلة)'
+          : 'معدل الثانوية العامة';
       gpaInput.placeholder = 'مثال: 80 أو ٨٠٫٥';
     } else if (studentStatus === 'continuing') {
       if (institutionType === 'university' && majorType === 'medicine_dentistry') {
@@ -502,7 +508,7 @@
         gpaInput.placeholder = 'مثال: 3.2 أو ٣٫٢';
       }
     } else {
-      gpaFieldTitle.textContent = 'المعدل';
+      gpaFieldTitle.textContent = 'كم المعدل؟';
       gpaInput.placeholder = 'مثال: 80 أو 3.2 أو ٣٫٢';
     }
 
@@ -520,6 +526,21 @@
     } else {
       gpaRangeHint.textContent =
         'اختر نوع المؤسسة وحالة الطالب لعرض النطاق المسموح للمعدل.';
+    }
+
+    if (certificateType === 'non_jordanian') {
+      if (studentStatus === 'continuing') {
+        gpaForeignNote.textContent =
+          'ملاحظة: للطالب غير المستجد يُدخل المعدل الجامعي أو الكلية المعتمد، بينما للشهادة الأجنبية عند المستجدين يُعتمد المعدل بعد معادلة الشهادة الأجنبية.';
+      } else {
+        gpaForeignNote.textContent =
+          DATA.meta.foreignGpaEquivalencyNote ||
+          'ملاحظة للشهادة غير الأردنية: يُدخل المعدل المئوي بعد معادلة الشهادة الأجنبية لدى وزارة التربية والتعليم (من 60 إلى 100).';
+      }
+      gpaForeignNote.classList.remove('is-hidden');
+    } else {
+      gpaForeignNote.textContent = '';
+      gpaForeignNote.classList.add('is-hidden');
     }
 
     // 9: الإخوة الدارسون
@@ -571,10 +592,13 @@
     }
 
     var schoolDistrictObj = null;
-    if (certificateType === 'jordanian') {
+    if (certificateType === 'jordanian' || certificateType === 'non_jordanian') {
       var districtName = schoolDistrictSelect.value;
       if (!districtName || !districtLookup[districtName]) {
-        var msgDist = 'يرجى اختيار لواء مدرسة الثانوية.';
+        var msgDist =
+          certificateType === 'non_jordanian'
+            ? 'يرجى اختيار لواء مكان الإقامة الرسمي للأسرة داخل الأردن.'
+            : 'يرجى اختيار لواء مدرسة الثانوية.';
         setFieldError('schoolDistrict', msgDist, schoolDistrictSelect);
         errors.push({ msg: msgDist, focusEl: schoolDistrictSelect });
       } else {
@@ -759,60 +783,57 @@
         ? 'مستفيد من المعونة الوطنية أو الدعم التكميلي'
         : 'غير مستفيد';
 
-    // 4) الموقع الجغرافي (من 100)
+    // 4) الموقع الجغرافي (من 100) — يعتمد على لواء مدرسة الثانوية أو لواء الإقامة الرسمي للشهادات غير الأردنية
     var geoPoints = null;
     var geoDetail = '';
-    if (input.certificateType === 'non_jordanian') {
-      geoPoints = DATA.foreignGeoPoints;
-      geoDetail =
-        DATA.foreignVirtualDistrict.name +
-        ' — لم تُعتمد قاعدة نقاط موقع بعد';
-    } else {
-      var school = input.schoolDistrictObj;
-      var branch = input.branch;
-      var geoRules = DATA.scoring.geographic.rules;
+    var school = input.schoolDistrictObj;
+    var branch = input.branch;
+    var geoRules = DATA.scoring.geographic.rules;
+    var geoSourcePrefix =
+      input.certificateType === 'non_jordanian' ? 'لواء الإقامة الرسمي: ' : 'لواء ';
 
-      if (school.district === branch.district) {
-        geoPoints = geoRules.sameDistrict.points;
-        geoDetail =
-          geoRules.sameDistrict.label +
-          ' (لواء ' +
-          school.district +
-          ' ← لواء ' +
-          branch.district +
-          ')';
-      } else if (school.governorate === branch.governorate) {
-        geoPoints = geoRules.sameGovernorate.points;
-        geoDetail =
-          geoRules.sameGovernorate.label +
-          ' (لواء ' +
-          school.district +
-          ' ← لواء ' +
-          branch.district +
-          '، محافظة ' +
-          branch.governorate +
-          ')';
-      } else if (school.region === branch.region) {
-        geoPoints = geoRules.sameRegion.points;
-        geoDetail =
-          geoRules.sameRegion.label +
-          ' (محافظة ' +
-          school.governorate +
-          ' ← محافظة ' +
-          branch.governorate +
-          '، ' +
-          branch.region +
-          ')';
-      } else {
-        geoPoints = geoRules.differentRegion.points;
-        geoDetail =
-          geoRules.differentRegion.label +
-          ' (' +
-          school.region +
-          ' ← ' +
-          branch.region +
-          ')';
-      }
+    if (school.district === branch.district) {
+      geoPoints = geoRules.sameDistrict.points;
+      geoDetail =
+        geoRules.sameDistrict.label +
+        ' (' +
+        geoSourcePrefix +
+        school.district +
+        ' ← لواء ' +
+        branch.district +
+        ')';
+    } else if (school.governorate === branch.governorate) {
+      geoPoints = geoRules.sameGovernorate.points;
+      geoDetail =
+        geoRules.sameGovernorate.label +
+        ' (' +
+        geoSourcePrefix +
+        school.district +
+        ' ← لواء ' +
+        branch.district +
+        '، محافظة ' +
+        branch.governorate +
+        ')';
+    } else if (school.region === branch.region) {
+      geoPoints = geoRules.sameRegion.points;
+      geoDetail =
+        geoRules.sameRegion.label +
+        ' (محافظة ' +
+        school.governorate +
+        ' ← محافظة ' +
+        branch.governorate +
+        '، ' +
+        branch.region +
+        ')';
+    } else {
+      geoPoints = geoRules.differentRegion.points;
+      geoDetail =
+        geoRules.differentRegion.label +
+        ' (' +
+        school.region +
+        ' ← ' +
+        branch.region +
+        ')';
     }
 
     // 5) الحالة الإنسانية (+100 اختيارية)
@@ -990,8 +1011,20 @@
     // ملخص اختيارات الطالب للطباعة والمراجعة
     var certLabel =
       input.certificateType === 'jordanian'
-        ? 'أردنية (لواء ' + input.schoolDistrictObj.district + ')'
-        : 'غير أردنية (' + DATA.foreignVirtualDistrict.name + ')';
+        ? 'أردنية (لواء المدرسة: ' +
+          input.schoolDistrictObj.district +
+          ' · محافظة ' +
+          input.schoolDistrictObj.governorate +
+          ' · ' +
+          input.schoolDistrictObj.region +
+          ')'
+        : 'غير أردنية — بعد المعادلة (لواء الإقامة الرسمي: ' +
+          input.schoolDistrictObj.district +
+          ' · محافظة ' +
+          input.schoolDistrictObj.governorate +
+          ' · ' +
+          input.schoolDistrictObj.region +
+          ')';
     var statusLabel = input.studentStatus === 'freshman' ? 'مستجد' : 'غير مستجد';
     var instTypeLabel = input.institutionType === 'university' ? 'جامعة حكومية' : 'كلية حكومية';
 
@@ -1052,99 +1085,210 @@
       .replace(/"/g, '&quot;');
   }
 
+  var LOGO_PATHS = {
+    eng: '/assets/aistudio/1795908643005_0afe5ae3.png',
+    tasharak: '/assets/aistudio/tasharak-logo-color_cf60f4ac.webp',
+  };
+
+  var logoDataUrlCache = {
+    eng: '',
+    tasharak: '',
+  };
+
+  function preloadLogoAsDataUrl(key, path) {
+    if (typeof fetch !== 'function' || typeof FileReader !== 'function') {
+      return Promise.resolve('');
+    }
+    return fetch(path)
+      .then(function (res) {
+        if (!res.ok) return '';
+        return res.blob();
+      })
+      .then(function (blob) {
+        if (!blob) return '';
+        return new Promise(function (resolve) {
+          var reader = new FileReader();
+          reader.onloadend = function () {
+            if (typeof reader.result === 'string') {
+              logoDataUrlCache[key] = reader.result;
+              resolve(reader.result);
+            } else {
+              resolve('');
+            }
+          };
+          reader.onerror = function () {
+            resolve('');
+          };
+          reader.readAsDataURL(blob);
+        });
+      })
+      .catch(function () {
+        return '';
+      });
+  }
+
+  function ensureLogosPreloaded() {
+    return Promise.all([
+      logoDataUrlCache.eng ? Promise.resolve(logoDataUrlCache.eng) : preloadLogoAsDataUrl('eng', LOGO_PATHS.eng),
+      logoDataUrlCache.tasharak
+        ? Promise.resolve(logoDataUrlCache.tasharak)
+        : preloadLogoAsDataUrl('tasharak', LOGO_PATHS.tasharak),
+    ]);
+  }
+
+  function getCertificateLogoSrc(key) {
+    if (logoDataUrlCache[key]) {
+      return logoDataUrlCache[key];
+    }
+    var origin = window.location && window.location.origin ? window.location.origin : '';
+    return origin + LOGO_PATHS[key];
+  }
+
+  ensureLogosPreloaded();
+
   function downloadPrintableReport() {
     if (!lastRenderedInput || !lastRenderedResult) {
       return;
     }
 
-    var input = lastRenderedInput;
-    var result = lastRenderedResult;
-    var items = [
-      result.academic,
-      result.siblings,
-      result.aid,
-      result.geographic,
-      result.humanitarian,
-    ];
+    ensureLogosPreloaded().then(function () {
+      var input = lastRenderedInput;
+      var result = lastRenderedResult;
+      if (!input || !result) {
+        return;
+      }
 
-    var rowsHtml = items
-      .map(function (item) {
-        var ptsText =
-          item.points === null
-            ? 'غير محدد / ' + item.max
-            : formatNumber(item.points) + ' من ' + item.max;
-        return (
-          '<tr>' +
-          '<td><strong>' + escapeHtml(item.title) + '</strong><div class="sub">' + escapeHtml(item.detail) + '</div></td>' +
-          '<td class="num">' + escapeHtml(ptsText) + '</td>' +
-          '</tr>'
-        );
-      })
-      .join('');
+      var items = [
+        result.academic,
+        result.siblings,
+        result.aid,
+        result.geographic,
+        result.humanitarian,
+      ];
 
-    var totalLine = '';
-    if (result.isGeoMissing) {
-      totalLine =
-        '<p class="total">' + escapeHtml(DATA.foreignIncompleteMessage) + '</p>' +
-        '<p>المجموع الجزئي للبنود المحتسبة: <strong>' + escapeHtml(formatNumber(result.knownSubtotal)) + '</strong></p>';
-    } else if (result.hasHumanitarian) {
-      totalLine =
-        '<p class="total">المجموع الكلي التقديري: <strong>' + escapeHtml(formatNumber(result.grandTotal)) + ' من ' + DATA.scoring.withHumanitarianMaxTotal + '</strong></p>' +
-        '<p>المجموع الأساسي (بدون الحالة الإنسانية): <strong>' + escapeHtml(formatNumber(result.baseTotal)) + ' من ' + DATA.scoring.baseMaxTotal + '</strong></p>';
-    } else {
-      totalLine =
-        '<p class="total">المجموع الأساسي التقديري: <strong>' + escapeHtml(formatNumber(result.baseTotal)) + ' من ' + DATA.scoring.baseMaxTotal + '</strong></p>';
-    }
+      var rowsHtml = items
+        .map(function (item) {
+          var ptsText =
+            item.points === null
+              ? 'غير محدد / ' + item.max
+              : formatNumber(item.points) + ' من ' + item.max;
+          return (
+            '<tr>' +
+            '<td><strong>' + escapeHtml(item.title) + '</strong><div class="sub">' + escapeHtml(item.detail) + '</div></td>' +
+            '<td class="num">' + escapeHtml(ptsText) + '</td>' +
+            '</tr>'
+          );
+        })
+        .join('');
 
-    var certLabel =
-      input.certificateType === 'jordanian'
-        ? 'أردنية (لواء ' + input.schoolDistrictObj.district + ')'
-        : 'غير أردنية (' + DATA.foreignVirtualDistrict.name + ')';
-    var statusLabel = input.studentStatus === 'freshman' ? 'مستجد' : 'غير مستجد';
+      var totalLine = '';
+      if (result.isGeoMissing) {
+        totalLine =
+          '<p class="total">' + escapeHtml(DATA.foreignIncompleteMessage) + '</p>' +
+          '<p>المجموع الجزئي للبنود المحتسبة: <strong>' + escapeHtml(formatNumber(result.knownSubtotal)) + '</strong></p>';
+      } else if (result.hasHumanitarian) {
+        totalLine =
+          '<p class="total">المجموع الكلي التقديري: <strong>' + escapeHtml(formatNumber(result.grandTotal)) + ' من ' + DATA.scoring.withHumanitarianMaxTotal + '</strong></p>' +
+          '<p>المجموع الأساسي (بدون الحالة الإنسانية): <strong>' + escapeHtml(formatNumber(result.baseTotal)) + ' من ' + DATA.scoring.baseMaxTotal + '</strong></p>';
+      } else {
+        totalLine =
+          '<p class="total">المجموع الأساسي التقديري: <strong>' + escapeHtml(formatNumber(result.baseTotal)) + ' من ' + DATA.scoring.baseMaxTotal + '</strong></p>';
+      }
 
-    var htmlDoc =
-      '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="UTF-8" />' +
-      '<title>' + escapeHtml(DATA.meta.siteTitle) + '</title>' +
-      '<style>' +
-      'body{font-family:Tahoma,Arial,sans-serif;background:#FFF9EF;color:#23080B;margin:24px;line-height:1.7;}' +
-      '.card{max-width:760px;margin:0 auto;background:#fff;border:1px solid #d9c7c9;border-radius:12px;padding:24px;}' +
-      'h1{margin:0 0 6px;color:#5E000B;font-size:22px;}' +
-      '.note{background:#FDF5E6;border:1px solid #FFA800;padding:12px;border-radius:8px;font-size:13px;margin:14px 0;}' +
-      '.hero{background:#960112;color:#fff;padding:16px;border-radius:8px;margin:16px 0;}' +
-      '.total{font-size:20px;margin:0 0 6px;}' +
-      'table{width:100%;border-collapse:collapse;margin-top:12px;}' +
-      'td{padding:10px 8px;border-bottom:1px solid #eee;vertical-align:top;}' +
-      'td.num{text-align:left;white-space:nowrap;font-weight:bold;color:#5E000B;}' +
-      '.sub{font-size:12px;color:#5C3A3E;margin-top:2px;}' +
-      '.meta{font-size:13px;color:#5C3A3E;margin-top:14px;background:#FDF5E6;padding:10px 12px;border-radius:8px;}' +
-      '.footer{margin-top:18px;font-size:12px;color:#5C3A3E;text-align:center;}' +
-      '.print-trigger{margin-top:14px;padding:10px 18px;background:#960112;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:14px;}' +
-      '@media print{body{background:#fff;margin:0;}.card{border:none;}.print-trigger{display:none;}}' +
-      '</style></head><body><div class="card">' +
-      '<h1>' + escapeHtml(DATA.meta.siteTitle) + '</h1>' +
-      '<div class="note"><strong>' + escapeHtml(DATA.meta.disclaimerTitle) + ':</strong> ' + escapeHtml(DATA.meta.disclaimerText) + '</div>' +
-      '<div class="hero">' + totalLine + '</div>' +
-      '<table>' + rowsHtml + '</table>' +
-      '<div class="meta">' +
-      '<div>الشهادة الثانوية: ' + escapeHtml(certLabel) + '</div>' +
-      '<div>المؤسسة: ' + escapeHtml(input.institution.name) + ' — الفرع: ' + escapeHtml(input.branch.name) + ' (لواء ' + escapeHtml(input.branch.district) + ')</div>' +
-      '<div>حالة الطالب: ' + escapeHtml(statusLabel) + '</div>' +
-      '</div>' +
-      '<button class="print-trigger" onclick="window.print()">طباعة هذه الصفحة</button>' +
-      '<div class="footer">' + escapeHtml(DATA.meta.footerLine) + '</div>' +
-      '</div></body></html>';
+      var certLabel =
+        input.certificateType === 'jordanian'
+          ? 'أردنية (لواء المدرسة: ' +
+            input.schoolDistrictObj.district +
+            ' · محافظة ' +
+            input.schoolDistrictObj.governorate +
+            ' · ' +
+            input.schoolDistrictObj.region +
+            ')'
+          : 'غير أردنية — بعد المعادلة (لواء الإقامة الرسمي: ' +
+            input.schoolDistrictObj.district +
+            ' · محافظة ' +
+            input.schoolDistrictObj.governorate +
+            ' · ' +
+            input.schoolDistrictObj.region +
+            ')';
+      var statusLabel = input.studentStatus === 'freshman' ? 'مستجد' : 'غير مستجد';
 
-    var blob = new Blob([htmlDoc], { type: 'text/html;charset=utf-8' });
-    var url = URL.createObjectURL(blob);
-    var link = document.createElement('a');
-    link.href = url;
-    link.download = 'نتيجة-حاسبة-المنح-والقروض.html';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setTimeout(function () {
-      URL.revokeObjectURL(url);
-    }, 1000);
+      var engLogoSrc = escapeHtml(getCertificateLogoSrc('eng'));
+      var tasharakLogoSrc = escapeHtml(getCertificateLogoSrc('tasharak'));
+      var watermarkLabel = escapeHtml(
+        DATA.meta.engineeringCommitteeName + ' • ' + DATA.meta.tasharakName
+      );
+
+      var htmlDoc =
+        '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="UTF-8" />' +
+        '<title>' + escapeHtml(DATA.meta.siteTitle) + '</title>' +
+        '<style>' +
+        '*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact;}' +
+        'body{font-family:Tahoma,Arial,sans-serif;background:#FFF9EF;color:#23080B;margin:24px;line-height:1.7;}' +
+        '.card{position:relative;overflow:hidden;max-width:780px;margin:0 auto;background:#fff;border:2px solid #960112;border-radius:14px;padding:28px;}' +
+        '.cert-watermark{position:absolute;inset:0;z-index:0;pointer-events:none;user-select:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:64px;transform:rotate(-18deg);opacity:0.085;}' +
+        '.cert-wm-stamp{display:flex;flex-direction:column;align-items:center;gap:8px;}' +
+        '.cert-wm-logos{display:flex;align-items:center;justify-content:center;gap:24px;}' +
+        '.cert-wm-logos img{height:68px;width:auto;max-width:130px;object-fit:contain;}' +
+        '.cert-wm-text{font-size:13px;font-weight:bold;color:#5E000B;white-space:nowrap;}' +
+        '.cert-body{position:relative;z-index:1;}' +
+        '.cert-header{display:flex;align-items:center;justify-content:space-between;gap:14px;padding-bottom:16px;margin-bottom:16px;border-bottom:3px solid #FFA800;}' +
+        '.cert-header img{height:62px;width:auto;max-width:140px;object-fit:contain;}' +
+        '.cert-title-box{text-align:center;flex:1;}' +
+        'h1{margin:0 0 4px;color:#5E000B;font-size:21px;}' +
+        '.cert-sub{font-size:13px;color:#5C3A3E;margin:0;}' +
+        '.note{background:rgba(253,245,230,0.9);border:1px solid #FFA800;padding:12px;border-radius:8px;font-size:13px;margin:14px 0;}' +
+        '.hero{background:linear-gradient(135deg,#5E000B 0%,#960112 100%);color:#fff;padding:16px 18px;border-radius:10px;border-bottom:3px solid #FFA800;margin:16px 0;}' +
+        '.total{font-size:20px;margin:0 0 6px;}' +
+        'table{width:100%;border-collapse:collapse;margin-top:12px;background:transparent;}' +
+        'td{padding:10px 8px;border-bottom:1px solid rgba(94,0,11,0.14);vertical-align:top;}' +
+        'td.num{text-align:left;white-space:nowrap;font-weight:bold;color:#5E000B;}' +
+        '.sub{font-size:12px;color:#5C3A3E;margin-top:2px;}' +
+        '.meta{font-size:13px;color:#5C3A3E;margin-top:14px;background:rgba(253,245,230,0.78);border:1px solid rgba(94,0,11,0.14);padding:10px 12px;border-radius:8px;}' +
+        '.footer{margin-top:20px;padding-top:14px;border-top:1px solid rgba(94,0,11,0.14);display:flex;flex-direction:column;align-items:center;gap:10px;font-size:12px;color:#5C3A3E;text-align:center;}' +
+        '.footer-logos{display:flex;align-items:center;justify-content:center;gap:22px;}' +
+        '.footer-logos img{height:48px;width:auto;max-width:120px;object-fit:contain;}' +
+        '.print-trigger{margin-top:16px;padding:10px 20px;background:#960112;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:14px;font-weight:bold;}' +
+        '@media print{body{background:#fff;margin:0;}.card{border:2px solid #960112;box-shadow:none;}.print-trigger{display:none;}.cert-watermark{opacity:0.1;}}' +
+        '</style></head><body><div class="card">' +
+        '<div class="cert-watermark" aria-hidden="true">' +
+        '<div class="cert-wm-stamp"><div class="cert-wm-logos"><img src="' + engLogoSrc + '" alt="" /><img src="' + tasharakLogoSrc + '" alt="" /></div><span class="cert-wm-text">' + watermarkLabel + '</span></div>' +
+        '<div class="cert-wm-stamp"><div class="cert-wm-logos"><img src="' + engLogoSrc + '" alt="" /><img src="' + tasharakLogoSrc + '" alt="" /></div><span class="cert-wm-text">' + watermarkLabel + '</span></div>' +
+        '</div>' +
+        '<div class="cert-body">' +
+        '<div class="cert-header">' +
+        '<img src="' + engLogoSrc + '" alt="' + escapeHtml(DATA.meta.engineeringCommitteeName) + '" />' +
+        '<div class="cert-title-box"><h1>' + escapeHtml(DATA.meta.siteTitle) + '</h1><p class="cert-sub">شهادة تقدير النقاط التقديرية للطلبة</p></div>' +
+        '<img src="' + tasharakLogoSrc + '" alt="' + escapeHtml(DATA.meta.tasharakName) + '" />' +
+        '</div>' +
+        '<div class="note"><strong>' + escapeHtml(DATA.meta.disclaimerTitle) + ':</strong> ' + escapeHtml(DATA.meta.disclaimerText) + '</div>' +
+        '<div class="hero">' + totalLine + '</div>' +
+        '<table>' + rowsHtml + '</table>' +
+        '<div class="meta">' +
+        '<div>الشهادة الثانوية: ' + escapeHtml(certLabel) + '</div>' +
+        '<div>المؤسسة: ' + escapeHtml(input.institution.name) + ' — الفرع: ' + escapeHtml(input.branch.name) + ' (لواء ' + escapeHtml(input.branch.district) + ')</div>' +
+        '<div>حالة الطالب: ' + escapeHtml(statusLabel) + '</div>' +
+        '</div>' +
+        '<button class="print-trigger" onclick="window.print()">طباعة الشهادة</button>' +
+        '<div class="footer">' +
+        '<div class="footer-logos"><img src="' + engLogoSrc + '" alt="" /><img src="' + tasharakLogoSrc + '" alt="" /></div>' +
+        '<div>' + escapeHtml(DATA.meta.footerLine) + '</div>' +
+        '</div>' +
+        '</div>' +
+        '</div></body></html>';
+
+      var blob = new Blob([htmlDoc], { type: 'text/html;charset=utf-8' });
+      var url = URL.createObjectURL(blob);
+      var link = document.createElement('a');
+      link.href = url;
+      link.download = 'نتيجة-حاسبة-المنح-والقروض.html';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(function () {
+        URL.revokeObjectURL(url);
+      }, 1000);
+    });
   }
 
   function handlePrint() {

@@ -408,6 +408,8 @@
       { key: 'disclaimerTitle', label: 'عنوان التنويه العلوي', type: 'input' },
       { key: 'disclaimerText', label: 'نص التنويه العلوي', type: 'textarea' },
       { key: 'schoolDistrictNote', label: 'ملاحظة لواء مدرسة الثانوية', type: 'input' },
+      { key: 'foreignDistrictNote', label: 'ملاحظة اللواء للشهادة غير الأردنية', type: 'textarea' },
+      { key: 'foreignGpaEquivalencyNote', label: 'ملاحظة المعدل بعد معادلة الشهادة الأجنبية', type: 'input' },
       { key: 'multiBranchGeneralNote', label: 'تنويه تعدد الفروع العام', type: 'input' },
       { key: 'multiBranchSelectedNote', label: 'تنويه تعدد الفروع عند الاختيار', type: 'input' },
       { key: 'footerLine', label: 'سطر الحقوق في أسفل الصفحة', type: 'input' },
