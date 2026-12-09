@@ -1,0 +1,229 @@
+{
+  "entities": {
+    "CalculatorConfig": {
+      "title": "CalculatorConfig",
+      "description": "Centralized calculator configuration including texts, regions, institutions, scoring formulas, and eligibility conditions managed by Super Admin.",
+      "type": "object",
+      "properties": {
+        "meta": {
+          "type": "object",
+          "description": "UI titles, disclaimers, and helper notes"
+        },
+        "foreignGeoPoints": {
+          "type": "number",
+          "description": "Geographic score for non-Jordanian certificates or null"
+        },
+        "foreignIncompleteMessage": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Warning text shown when foreign certificate geo score is unset"
+        },
+        "regions": {
+          "type": "array",
+          "description": "Jordanian regions, governorates, and districts"
+        },
+        "institutions": {
+          "type": "array",
+          "description": "Government universities, colleges, branches, and grading systems"
+        },
+        "scoring": {
+          "type": "object",
+          "description": "Academic formulas, siblings, aid, geographic, and humanitarian scoring rules"
+        },
+        "eligibilityConditions": {
+          "type": "array",
+          "description": "List of student eligibility conditions"
+        },
+        "updatedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "meta",
+        "foreignIncompleteMessage",
+        "regions",
+        "institutions",
+        "scoring",
+        "eligibilityConditions",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "AnalyticsEvent": {
+      "title": "AnalyticsEvent",
+      "description": "Anonymized visitor and calculation telemetry event recorded when visiting or clicking calculate.",
+      "type": "object",
+      "properties": {
+        "eventType": {
+          "type": "string",
+          "enum": ["visit", "calc_start", "calc_success", "calc_error", "print", "download", "reset", "eligibility"]
+        },
+        "device": {
+          "type": "string",
+          "enum": ["mobile", "desktop"]
+        },
+        "visitorKey": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "certificateType": {
+          "type": "string",
+          "enum": ["jordanian", "non_jordanian"]
+        },
+        "institutionType": {
+          "type": "string",
+          "enum": ["university", "college"]
+        },
+        "institutionName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "branchName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "studentStatus": {
+          "type": "string",
+          "enum": ["freshman", "continuing"]
+        },
+        "majorType": {
+          "type": "string",
+          "enum": ["medicine_dentistry", "other", "none"]
+        },
+        "district": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "governorate": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "region": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "siblingsCount": {
+          "type": "string",
+          "enum": ["none", "1", "2", "3plus"]
+        },
+        "hasAid": {
+          "type": "string",
+          "enum": ["yes", "no"]
+        },
+        "humanitarianLabel": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "gpa": {
+          "type": "number"
+        },
+        "totalScore": {
+          "type": "number"
+        },
+        "baseScore": {
+          "type": "number"
+        },
+        "isGeoMissing": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["eventType", "device", "visitorKey", "createdAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authenticated staff member granted either read-only admin or full super_admin permissions.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "super_admin"]
+        },
+        "inviteId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "role", "createdAt", "updatedAt"]
+    },
+    "AdminInvite": {
+      "title": "AdminInvite",
+      "description": "Email-based role invitation created by Super Admin so invited users can claim their AdminUser role upon verified Google sign-in.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "super_admin"]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "role", "active", "createdByUid", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/config/{configId}": {
+      "schema": { "$ref": "#/entities/CalculatorConfig" },
+      "description": "Live calculator configuration edited by Super Admin and read by all clients."
+    },
+    "/analytics_events/{eventId}": {
+      "schema": { "$ref": "#/entities/AnalyticsEvent" },
+      "description": "Visit and calculation analytics events readable only by Admin and Super Admin."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Staff role documents keyed by Firebase Auth UID."
+    },
+    "/admin_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/AdminInvite" },
+      "description": "Invitations for Admin or Super Admin roles managed by Super Admin."
+    }
+  }
+}

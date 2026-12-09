@@ -1,0 +1,259 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Shared Hardened Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string;
+    }
+
+    function isBootstrappedSuperAdmin() {
+      return isVerified() && request.auth.token.email.lower() == 'lajneh14@gmail.com';
+    }
+
+    function isStaffAdminDoc() {
+      return isVerified()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isSuperAdmin() {
+      return isBootstrappedSuperAdmin()
+        || (isStaffAdminDoc()
+          && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'super_admin');
+    }
+
+    function isAdmin() {
+      return isBootstrappedSuperAdmin() || isStaffAdminDoc();
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidCalculatorConfig(data) {
+      return data.keys().hasAll([
+          'meta',
+          'foreignIncompleteMessage',
+          'regions',
+          'institutions',
+          'scoring',
+          'eligibilityConditions',
+          'updatedByUid',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'meta',
+          'foreignGeoPoints',
+          'foreignIncompleteMessage',
+          'regions',
+          'institutions',
+          'scoring',
+          'eligibilityConditions',
+          'updatedByUid',
+          'updatedAt'
+        ])
+        && data.meta is map
+        && (!('foreignGeoPoints' in data) || data.foreignGeoPoints == null || data.foreignGeoPoints is number)
+        && data.foreignIncompleteMessage is string
+        && data.foreignIncompleteMessage.size() <= 300
+        && data.regions is list
+        && data.regions.size() >= 1
+        && data.regions.size() <= 10
+        && data.regions[0] is map
+        && data.institutions is list
+        && data.institutions.size() >= 1
+        && data.institutions.size() <= 100
+        && data.institutions[0] is map
+        && data.scoring is map
+        && data.eligibilityConditions is list
+        && data.eligibilityConditions.size() <= 40
+        && (data.eligibilityConditions.size() == 0 || data.eligibilityConditions[0] is string)
+        && isValidId(data.updatedByUid)
+        && data.updatedByUid == request.auth.uid
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAnalyticsEvent(data) {
+      return data.keys().hasAll(['eventType', 'device', 'visitorKey', 'createdAt'])
+        && data.keys().hasOnly([
+          'eventType',
+          'device',
+          'visitorKey',
+          'certificateType',
+          'institutionType',
+          'institutionName',
+          'branchName',
+          'studentStatus',
+          'majorType',
+          'district',
+          'governorate',
+          'region',
+          'siblingsCount',
+          'hasAid',
+          'humanitarianLabel',
+          'gpa',
+          'totalScore',
+          'baseScore',
+          'isGeoMissing',
+          'createdAt'
+        ])
+        && data.eventType in ['visit', 'calc_start', 'calc_success', 'calc_error', 'print', 'download', 'reset', 'eligibility']
+        && data.device in ['mobile', 'desktop']
+        && data.visitorKey is string
+        && data.visitorKey.size() >= 8
+        && data.visitorKey.size() <= 64
+        && data.visitorKey.matches('^[a-zA-Z0-9_\\-]+$')
+        && (!('certificateType' in data) || data.certificateType in ['jordanian', 'non_jordanian'])
+        && (!('institutionType' in data) || data.institutionType in ['university', 'college'])
+        && (!('institutionName' in data) || (data.institutionName is string && data.institutionName.size() <= 200))
+        && (!('branchName' in data) || (data.branchName is string && data.branchName.size() <= 200))
+        && (!('studentStatus' in data) || data.studentStatus in ['freshman', 'continuing'])
+        && (!('majorType' in data) || data.majorType in ['medicine_dentistry', 'other', 'none'])
+        && (!('district' in data) || (data.district is string && data.district.size() <= 100))
+        && (!('governorate' in data) || (data.governorate is string && data.governorate.size() <= 100))
+        && (!('region' in data) || (data.region is string && data.region.size() <= 100))
+        && (!('siblingsCount' in data) || data.siblingsCount in ['none', '1', '2', '3plus'])
+        && (!('hasAid' in data) || data.hasAid in ['yes', 'no'])
+        && (!('humanitarianLabel' in data) || (data.humanitarianLabel is string && data.humanitarianLabel.size() <= 200))
+        && (!('gpa' in data) || data.gpa is number)
+        && (!('totalScore' in data) || data.totalScore is number)
+        && (!('baseScore' in data) || data.baseScore is number)
+        && (!('isGeoMissing' in data) || data.isGeoMissing is bool)
+        && data.createdAt == request.time;
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'role', 'inviteId', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 200
+        && data.role in ['admin', 'super_admin']
+        && (!('inviteId' in data) || isValidId(data.inviteId))
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAdminInvite(data) {
+      return data.keys().hasAll(['email', 'role', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'role', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 200
+        && data.email == data.email.lower()
+        && data.role in ['admin', 'super_admin']
+        && data.active is bool
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    // 4. Collection Rules
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+      allow list, write: if false;
+    }
+
+    match /config/{configId} {
+      allow get: if isValidId(configId) && configId == 'calculator';
+      allow list: if false;
+      allow create: if isSuperAdmin()
+        && isValidId(configId)
+        && configId == 'calculator'
+        && isValidCalculatorConfig(incoming());
+      allow update: if isSuperAdmin()
+        && isValidId(configId)
+        && configId == 'calculator'
+        && isValidCalculatorConfig(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'meta',
+          'foreignGeoPoints',
+          'foreignIncompleteMessage',
+          'regions',
+          'institutions',
+          'scoring',
+          'eligibilityConditions',
+          'updatedByUid',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /analytics_events/{eventId} {
+      allow get: if isAdmin() && isValidId(eventId);
+      allow list: if isAdmin();
+      allow create: if isValidId(eventId) && isValidAnalyticsEvent(incoming());
+      allow update: if false;
+      allow delete: if isSuperAdmin() && isValidId(eventId);
+    }
+
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isSuperAdmin() || (isVerified() && request.auth.uid == uid));
+      allow list: if isSuperAdmin();
+      allow create: if isVerified()
+        && isValidId(uid)
+        && isValidAdminUser(incoming())
+        && incoming().uid == uid
+        && incoming().createdAt == request.time
+        && (
+          isSuperAdmin()
+          || (
+            uid == request.auth.uid
+            && incoming().email.lower() == request.auth.token.email.lower()
+            && 'inviteId' in incoming()
+            && isValidId(incoming().inviteId)
+            && exists(/databases/$(database)/documents/admin_invites/$(incoming().inviteId))
+            && get(/databases/$(database)/documents/admin_invites/$(incoming().inviteId)).data.active == true
+            && get(/databases/$(database)/documents/admin_invites/$(incoming().inviteId)).data.email == request.auth.token.email.lower()
+            && get(/databases/$(database)/documents/admin_invites/$(incoming().inviteId)).data.role == incoming().role
+          )
+        );
+      allow update: if isSuperAdmin()
+        && isValidId(uid)
+        && isValidAdminUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt']);
+      allow delete: if isSuperAdmin() && isValidId(uid) && uid != request.auth.uid;
+    }
+
+    match /admin_invites/{inviteId} {
+      allow get: if isValidId(inviteId)
+        && (isSuperAdmin() || (isVerified() && existing().email == request.auth.token.email.lower()));
+      allow list: if isSuperAdmin()
+        || (isVerified() && resource.data.email == request.auth.token.email.lower());
+      allow create: if isSuperAdmin()
+        && isValidId(inviteId)
+        && isValidAdminInvite(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isSuperAdmin()
+        && isValidId(inviteId)
+        && isValidAdminInvite(incoming())
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'active', 'updatedAt']);
+      allow delete: if isSuperAdmin() && isValidId(inviteId);
+    }
+  }
+}
