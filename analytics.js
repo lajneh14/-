@@ -45,7 +45,19 @@
   async function syncRemoteConfigOnBoot() {
     if (!window.GRANTS_FIREBASE) return;
     try {
-      var remoteData = await window.GRANTS_FIREBASE.loadRemoteCalculatorConfig();
+      var results = await Promise.all([
+        window.GRANTS_FIREBASE.loadRemoteCalculatorConfig(),
+        typeof window.GRANTS_FIREBASE.loadEmergencyState === 'function'
+          ? window.GRANTS_FIREBASE.loadEmergencyState()
+          : Promise.resolve(null),
+      ]);
+      var remoteData = results[0];
+      var emergencyState = results[1];
+
+      if (emergencyState && typeof window.APPLY_MAINTENANCE_STATE === 'function') {
+        window.APPLY_MAINTENANCE_STATE(emergencyState);
+      }
+
       if (remoteData) {
         applyConfigObject(remoteData);
         try {
@@ -74,6 +86,7 @@
           actionType: (auditMeta && auditMeta.actionType) || 'config_update',
           section: (auditMeta && auditMeta.section) || 'إعدادات الحاسبة',
           summary: (auditMeta && auditMeta.summary) || 'تعديل إعدادات الحاسبة',
+          isRootActor: Boolean(auditMeta && auditMeta.isRootActor),
         });
       } else {
         await window.GRANTS_FIREBASE.saveRemoteCalculatorConfig(window.GRANTS_CALCULATOR_DATA);
@@ -95,6 +108,7 @@
           actionType: 'config_reset_defaults',
           section: (auditMeta && auditMeta.section) || 'النسخ الاحتياطي',
           summary: (auditMeta && auditMeta.summary) || 'استعادة الإعدادات الافتراضية للحاسبة',
+          isRootActor: Boolean(auditMeta && auditMeta.isRootActor),
         });
       } else {
         await window.GRANTS_FIREBASE.saveRemoteCalculatorConfig(window.GRANTS_CALCULATOR_DATA);

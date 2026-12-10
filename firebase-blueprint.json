@@ -287,20 +287,77 @@
         }
       },
       "required": ["snapshotId", "actorUid", "actorUsername", "section", "summary", "configData", "createdAt"]
+    },
+    "RootAdmin": {
+      "title": "RootAdmin",
+      "description": "Completely hidden emergency root administrator document isolated from regular admins and super admins.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9._\\-]+$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["root_admin"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "email", "role", "createdAt"]
+    },
+    "RootBootstrap": {
+      "title": "RootBootstrap",
+      "description": "Create-once sentinel locking emergency root admin initialization.",
+      "type": "object",
+      "properties": {
+        "initialized": { "type": "boolean" },
+        "rootUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["initialized", "rootUid", "createdAt"]
+    },
+    "EmergencyState": {
+      "title": "EmergencyState",
+      "description": "Emergency freeze & maintenance state controlled solely by root_admin.",
+      "type": "object",
+      "properties": {
+        "freezeSuperAdmins": { "type": "boolean" },
+        "siteMaintenanceMode": { "type": "boolean" },
+        "maintenanceMessage": { "type": "string", "maxLength": 400 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["freezeSuperAdmins", "siteMaintenanceMode", "maintenanceMessage", "updatedAt"]
+    },
+    "RootAuditLog": {
+      "title": "RootAuditLog",
+      "description": "Private audit log visible solely to root_admin.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "section": { "type": "string", "maxLength": 120 },
+        "summary": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["logId", "actorUid", "section", "summary", "createdAt"]
     }
   },
   "firestore": {
     "/system_meta/{docId}": {
       "schema": { "$ref": "#/entities/SystemBootstrap" },
-      "description": "One-time bootstrap sentinel locking initial Super Admin setup."
+      "description": "One-time bootstrap sentinels and emergency lockdown state."
+    },
+    "/root_admins/{uid}": {
+      "schema": { "$ref": "#/entities/RootAdmin" },
+      "description": "Hidden emergency root admin documents invisible to regular admins."
+    },
+    "/root_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/RootAuditLog" },
+      "description": "Private audit log visible solely to root_admin."
     },
     "/config/{configId}": {
       "schema": { "$ref": "#/entities/CalculatorConfig" },
-      "description": "Live calculator configuration edited by Super Admin and read by all clients."
+      "description": "Live calculator configuration edited by Super Admin and Root Admin."
     },
     "/analytics_events/{eventId}": {
       "schema": { "$ref": "#/entities/AnalyticsEvent" },
-      "description": "Visit and calculation analytics events readable only by Admin and Super Admin."
+      "description": "Visit and calculation analytics events readable only by authorized staff."
     },
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminUser" },
@@ -308,7 +365,7 @@
     },
     "/admin_audit_logs/{logId}": {
       "schema": { "$ref": "#/entities/AdminAuditLog" },
-      "description": "Immutable log of all Super Admin edits, restorations, and account management actions."
+      "description": "Immutable log of Super Admin edits, restorations, and account management actions."
     },
     "/config_snapshots/{snapshotId}": {
       "schema": { "$ref": "#/entities/ConfigSnapshot" },

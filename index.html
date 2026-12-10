@@ -51,7 +51,7 @@
     <main class="page-container">
       <!-- تنويه: هذا موقع غير رسمي -->
       <section class="disclaimer-box" aria-labelledby="disclaimer-title">
-        <div class="disclaimer-header">
+        <div class="disclaimer-header" id="disclaimer-trigger">
           <svg
             class="disclaimer-icon"
             viewBox="0 0 24 24"
@@ -71,7 +71,12 @@
         <p class="disclaimer-text" id="disclaimer-text"></p>
       </section>
 
-      <div class="calculator-layout">
+      <section class="panel is-hidden" id="maintenance-banner" aria-live="polite">
+        <h2 class="panel-heading">تحديث طارئ</h2>
+        <p class="disclaimer-text" id="maintenance-banner-text"></p>
+      </section>
+
+      <div class="calculator-layout" id="calculator-layout-wrap">
         <!-- عمود النموذج -->
         <section class="panel form-panel-wrapper" aria-labelledby="form-heading">
           <h2 class="panel-heading" id="form-heading">بيانات الطالب</h2>
@@ -347,7 +352,7 @@
       </div>
 
       <!-- قسم شروط أهلية الطالب القابل للطي -->
-      <section class="eligibility-section" aria-labelledby="eligibility-heading">
+      <section class="eligibility-section" id="eligibility-section-wrap" aria-labelledby="eligibility-heading">
         <button
           type="button"
           class="eligibility-toggle"

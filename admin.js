@@ -3,6 +3,8 @@
 
   // مسار بوابة الإدارة الصعب وغير الظاهر في الصفحة العامة
   var PORTAL_HASH = '#' + ['/sys', 'ctrl', '9x4k7m2q', 'j0rd4n'].join('-');
+  // مسار بوابة الطوارئ والمالك المخفية تماماً
+  var ROOT_HASH = '#' + ['/root', 'vault', '8z3p6w9n', 'master'].join('-');
 
   var publicShell = document.getElementById('public-shell');
   var adminRoot = document.getElementById('admin-portal-root');
@@ -10,12 +12,38 @@
   var authReady = false;
   var bootstrapChecked = false;
   var isBootstrapped = false;
+  var rootBootstrapChecked = false;
+  var isRootBootstrapped = false;
   var isBootstrappingNow = false;
+  var isFrozenStaffNotice = false;
   var currentUser = null;
-  var currentRole = null; // 'admin' | 'super_admin' | null
+  var currentRole = null; // 'admin' | 'super_admin' | 'root_admin' | null
   var currentUsername = '';
   var activeTab = 'analytics';
   var selectedInstIndex = 0;
+
+  window.APPLY_MAINTENANCE_STATE = function (emergencyState) {
+    var banner = document.getElementById('maintenance-banner');
+    var bannerText = document.getElementById('maintenance-banner-text');
+    var calcWrap = document.getElementById('calculator-layout-wrap');
+    var eligWrap = document.getElementById('eligibility-section-wrap');
+    if (!banner || !calcWrap || !eligWrap) return;
+
+    if (emergencyState && emergencyState.siteMaintenanceMode) {
+      if (bannerText) {
+        bannerText.textContent =
+          emergencyState.maintenanceMessage ||
+          'الموقع قيد الصيانة الطارئة حالياً، يرجى العودة لاحقاً.';
+      }
+      banner.classList.remove('is-hidden');
+      calcWrap.classList.add('is-hidden');
+      eligWrap.classList.add('is-hidden');
+    } else {
+      banner.classList.add('is-hidden');
+      calcWrap.classList.remove('is-hidden');
+      eligWrap.classList.remove('is-hidden');
+    }
+  };
 
   function el(tag, className, text) {
     var node = document.createElement(tag);
@@ -34,8 +62,12 @@
     }
   }
 
+  function isRootPortalRoute() {
+    return window.location.hash === ROOT_HASH;
+  }
+
   function isPortalRoute() {
-    return window.location.hash === PORTAL_HASH;
+    return window.location.hash === PORTAL_HASH || window.location.hash === ROOT_HASH;
   }
 
   function exitToPublicCalculator() {
@@ -323,7 +355,17 @@
   }
 
   function logAdminAction(actionType, section, summary) {
-    if (window.GRANTS_FIREBASE && typeof window.GRANTS_FIREBASE.recordAdminAuditLog === 'function') {
+    if (!window.GRANTS_FIREBASE) return;
+    if (currentRole === 'root_admin') {
+      if (typeof window.GRANTS_FIREBASE.recordRootAuditLog === 'function') {
+        window.GRANTS_FIREBASE.recordRootAuditLog({
+          section: section,
+          summary: summary,
+        }).catch(function () {});
+      }
+      return;
+    }
+    if (typeof window.GRANTS_FIREBASE.recordAdminAuditLog === 'function') {
       window.GRANTS_FIREBASE.recordAdminAuditLog({
         actionType: actionType,
         section: section,
@@ -639,6 +681,7 @@
       actionType: 'config_update',
       section: sectionName || 'إعدادات الحاسبة',
       summary: summaryText,
+      isRootActor: currentRole === 'root_admin',
     })
       .then(function () {
         showInlineStatus(statusBox, successMessage, false);
@@ -995,6 +1038,7 @@
         actionType: 'config_update',
         section: 'المؤسسات والفروع',
         summary: 'إضافة مؤسسة جديدة: مؤسسة تعليمية جديدة',
+        isRootActor: currentRole === 'root_admin',
       }).then(function () {
         renderPortalView();
       });
@@ -1155,6 +1199,7 @@
         actionType: 'config_update',
         section: 'المؤسسات والفروع',
         summary: 'حذف مؤسسة: ' + removedName,
+        isRootActor: currentRole === 'root_admin',
       }).then(function () {
         renderPortalView();
       });
@@ -1564,6 +1609,7 @@
           return window.GRANTS_CONFIG_STORE.clearOverrides({
             section: 'النسخ الاحتياطي',
             summary: 'استعادة الإعدادات الافتراضية للحاسبة بعد التحقق بكلمة المرور',
+            isRootActor: currentRole === 'root_admin',
           });
         })
         .then(function () {
@@ -1593,6 +1639,213 @@
     return card;
   }
 
+  function buildEmergencyControlTab() {
+    var wrap = el('div', 'admin-section');
+    var statusBox = el('div', 'admin-status is-hidden');
+    wrap.appendChild(statusBox);
+
+    var emergencyCard = el('div', 'admin-card');
+    emergencyCard.appendChild(el('h3', 'admin-card-title', 'التحكم الطارئ وإغلاق الحماية الفوري'));
+    emergencyCard.appendChild(
+      el(
+        'p',
+        'field-hint',
+        'هذه اللوحة مخفية تماماً ولا يظهر وجودها لأي أدمن أو سوبر أدمن. في حال اشتبهت بدخول غير مصرح به للوحة السوبر أدمن يمكنك تجميد كل حسابات الإدارة بضغطة واحدة فوراً.'
+      )
+    );
+
+    var controlsBody = el('div', 'editor-list');
+    controlsBody.appendChild(el('p', 'field-hint', 'جارٍ تحميل حالة الطوارئ الحالية...'));
+    emergencyCard.appendChild(controlsBody);
+    wrap.appendChild(emergencyCard);
+
+    function renderEmergencyControls() {
+      window.GRANTS_FIREBASE.loadEmergencyState()
+        .then(function (st) {
+          clearNode(controlsBody);
+
+          var freezeBox = el('div', 'editor-subbox');
+          freezeBox.appendChild(
+            el(
+              'strong',
+              '',
+              st.freezeSuperAdmins
+                ? 'حالة لوحات الأدمن والسوبر أدمن: مجمّدة حالياً (مقفلة على الجميع عداك)'
+                : 'حالة لوحات الأدمن والسوبر أدمن: نشطة وتعمل بشكل طبيعي'
+            )
+          );
+          freezeBox.appendChild(
+            el(
+              'p',
+              'field-hint',
+              'عند التجميد، تمنع قواعد قاعدة البيانات أي أدمن أو سوبر أدمن من قراءة أو تعديل أي بيانات فوراً.'
+            )
+          );
+          var toggleFreezeBtn = el(
+            'button',
+            st.freezeSuperAdmins ? 'btn btn-gold' : 'btn btn-danger',
+            st.freezeSuperAdmins
+              ? 'إلغاء التجميد وإعادة تشغيل لوحة السوبر أدمن'
+              : 'تجميد فوري لكل حسابات الأدمن والسوبر أدمن'
+          );
+          toggleFreezeBtn.type = 'button';
+          toggleFreezeBtn.addEventListener('click', function () {
+            toggleFreezeBtn.disabled = true;
+            var nextFreeze = !st.freezeSuperAdmins;
+            window.GRANTS_FIREBASE.saveEmergencyState({
+              freezeSuperAdmins: nextFreeze,
+              siteMaintenanceMode: st.siteMaintenanceMode,
+              maintenanceMessage: st.maintenanceMessage,
+            })
+              .then(function () {
+                logAdminAction(
+                  'emergency_freeze',
+                  'التحكم الطارئ',
+                  nextFreeze
+                    ? 'تفعيل التجميد الطارئ لجميع حسابات الأدمن والسوبر أدمن'
+                    : 'إلغاء التجميد الطارئ وإعادة تفعيل لوحة الإدارة'
+                );
+                showInlineStatus(
+                  statusBox,
+                  nextFreeze
+                    ? 'تم تجميد جميع حسابات الأدمن والسوبر أدمن فوراً.'
+                    : 'تم إلغاء التجميد وإعادة تفعيل الصلاحيات.',
+                  false
+                );
+                renderEmergencyControls();
+              })
+              .catch(function (err) {
+                toggleFreezeBtn.disabled = false;
+                showInlineStatus(statusBox, 'تعذر تحديث الحالة: ' + (err.message || ''), true);
+              });
+          });
+          freezeBox.appendChild(toggleFreezeBtn);
+          controlsBody.appendChild(freezeBox);
+
+          var maintBox = el('div', 'editor-subbox');
+          maintBox.appendChild(
+            el(
+              'strong',
+              '',
+              st.siteMaintenanceMode
+                ? 'وضع صيانة الموقع العام: مفعّل (الحاسبة متوقفة مؤقتاً للطلاب)'
+                : 'وضع صيانة الموقع العام: متوقف (الحاسبة تعمل بشكل طبيعي للطلاب)'
+            )
+          );
+          var msgIn = el('textarea', 'field-control');
+          msgIn.rows = 2;
+          msgIn.value = st.maintenanceMessage || '';
+          maintBox.appendChild(makeFieldGroup('رسالة الصيانة للطلاب (عند التفعيل)', msgIn));
+
+          var maintActions = el('div', 'admin-toolbar');
+          var toggleMaintBtn = el(
+            'button',
+            st.siteMaintenanceMode ? 'btn btn-gold' : 'btn btn-secondary',
+            st.siteMaintenanceMode ? 'إعادة تشغيل الحاسبة للطلاب' : 'تفعيل وضع الصيانة المؤقت للطلاب'
+          );
+          toggleMaintBtn.type = 'button';
+          toggleMaintBtn.addEventListener('click', function () {
+            toggleMaintBtn.disabled = true;
+            var nextMaint = !st.siteMaintenanceMode;
+            var nextMsg =
+              msgIn.value.trim() || 'الموقع قيد الصيانة الطارئة حالياً، يرجى العودة لاحقاً.';
+            window.GRANTS_FIREBASE.saveEmergencyState({
+              freezeSuperAdmins: st.freezeSuperAdmins,
+              siteMaintenanceMode: nextMaint,
+              maintenanceMessage: nextMsg,
+            })
+              .then(function () {
+                if (typeof window.APPLY_MAINTENANCE_STATE === 'function') {
+                  window.APPLY_MAINTENANCE_STATE({
+                    siteMaintenanceMode: nextMaint,
+                    maintenanceMessage: nextMsg,
+                  });
+                }
+                logAdminAction(
+                  'emergency_maintenance',
+                  'التحكم الطارئ',
+                  nextMaint ? 'تفعيل وضع الصيانة الطارئة للموقع' : 'إعادة تشغيل الموقع العام للطلاب'
+                );
+                showInlineStatus(
+                  statusBox,
+                  nextMaint ? 'تم تفعيل وضع الصيانة المؤقت.' : 'تمت إعادة تشغيل الموقع للطلاب.',
+                  false
+                );
+                renderEmergencyControls();
+              })
+              .catch(function (err) {
+                toggleMaintBtn.disabled = false;
+                showInlineStatus(statusBox, 'تعذر التحديث: ' + (err.message || ''), true);
+              });
+          });
+          maintActions.appendChild(toggleMaintBtn);
+          maintBox.appendChild(maintActions);
+          controlsBody.appendChild(maintBox);
+
+          var snapBox = el('div', 'editor-subbox');
+          snapBox.appendChild(el('strong', '', 'حفظ نسخة احتياطية يدوية الآن + تصدير شامل'));
+          var snapNoteIn = el('input', 'field-control');
+          snapNoteIn.type = 'text';
+          snapNoteIn.placeholder = 'اكتب وصفاً اختيارياً لهذه النسخة (مثال: قبل إطلاق الفصل الدراسي)';
+          snapBox.appendChild(makeFieldGroup('ملاحظة النسخة الاحتياطية', snapNoteIn));
+
+          var snapActions = el('div', 'admin-toolbar');
+          var manualSnapBtn = el('button', 'btn btn-primary', 'حفظ نسخة احتياطية يدوية الآن');
+          manualSnapBtn.type = 'button';
+          manualSnapBtn.addEventListener('click', function () {
+            manualSnapBtn.disabled = true;
+            var note = snapNoteIn.value.trim() || 'نسخة طوارئ يدوية محفوظة بواسطة المالك';
+            window.GRANTS_FIREBASE.saveManualEmergencySnapshot(window.GRANTS_CALCULATOR_DATA, note)
+              .then(function () {
+                manualSnapBtn.disabled = false;
+                snapNoteIn.value = '';
+                showInlineStatus(
+                  statusBox,
+                  'تم حفظ النسخة الاحتياطية الكاملة في قاعدة البيانات بنجاح.',
+                  false
+                );
+              })
+              .catch(function (err) {
+                manualSnapBtn.disabled = false;
+                showInlineStatus(statusBox, 'تعذر الحفظ: ' + (err.message || ''), true);
+              });
+          });
+
+          var downloadJsonBtn = el('button', 'btn btn-gold', 'تنزيل نسخة احتياطية كاملة (JSON)');
+          downloadJsonBtn.type = 'button';
+          downloadJsonBtn.addEventListener('click', function () {
+            var blob = new Blob([JSON.stringify(window.GRANTS_CALCULATOR_DATA, null, 2)], {
+              type: 'application/json;charset=utf-8',
+            });
+            var url = URL.createObjectURL(blob);
+            var a = document.createElement('a');
+            a.href = url;
+            a.download = 'grants-full-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(function () {
+              URL.revokeObjectURL(url);
+            }, 500);
+          });
+
+          snapActions.appendChild(manualSnapBtn);
+          snapActions.appendChild(downloadJsonBtn);
+          snapBox.appendChild(snapActions);
+          controlsBody.appendChild(snapBox);
+        })
+        .catch(function (err) {
+          clearNode(controlsBody);
+          controlsBody.appendChild(
+            el('p', 'field-error', 'تعذر تحميل حالة الطوارئ: ' + (err.message || ''))
+          );
+        });
+    }
+
+    renderEmergencyControls();
+    return wrap;
+  }
+
   function buildAuditAndSnapshotsTab() {
     var wrap = el('div', 'admin-section');
     var statusBox = el('div', 'admin-status is-hidden');
@@ -1603,6 +1856,17 @@
     toolbar.appendChild(refreshBtn);
     wrap.appendChild(toolbar);
     wrap.appendChild(statusBox);
+
+    var isRoot = currentRole === 'root_admin';
+    var rootLogsCard = null;
+    var rootLogsBody = null;
+    if (isRoot) {
+      rootLogsCard = el('div', 'admin-card');
+      rootLogsCard.appendChild(el('h3', 'admin-card-title', 'سجل إجراءات المالك والطوارئ (سري)'));
+      rootLogsBody = el('div', 'audit-log-list');
+      rootLogsCard.appendChild(rootLogsBody);
+      wrap.appendChild(rootLogsCard);
+    }
 
     var logsCard = el('div', 'admin-card');
     logsCard.appendChild(el('h3', 'admin-card-title', 'سجل تعديلات الإدارة (من عدّل وماذا تم تعديله)'));
@@ -1631,14 +1895,45 @@
       clearNode(snapshotsBody);
       logsBody.appendChild(el('p', 'field-hint', 'جارٍ تحميل سجل التعديلات...'));
       snapshotsBody.appendChild(el('p', 'field-hint', 'جارٍ تحميل النسخ الاحتياطية...'));
+      if (isRoot && rootLogsBody) {
+        clearNode(rootLogsBody);
+        rootLogsBody.appendChild(el('p', 'field-hint', 'جارٍ تحميل سجل الطوارئ...'));
+      }
 
-      Promise.all([
+      var promises = [
         window.GRANTS_FIREBASE.fetchAdminAuditLogs(),
         window.GRANTS_FIREBASE.fetchConfigSnapshots(),
-      ])
+      ];
+      if (isRoot && typeof window.GRANTS_FIREBASE.fetchRootAuditLogs === 'function') {
+        promises.push(window.GRANTS_FIREBASE.fetchRootAuditLogs());
+      }
+
+      Promise.all(promises)
         .then(function (results) {
           var logs = results[0] || [];
           var snapshots = results[1] || [];
+          var rootLogs = results[2] || [];
+
+          if (isRoot && rootLogsBody) {
+            clearNode(rootLogsBody);
+            if (!rootLogs.length) {
+              rootLogsBody.appendChild(el('p', 'field-hint', 'لا توجد إجراءات طوارئ مسجلة بعد.'));
+            } else {
+              rootLogs.forEach(function (entry) {
+                var item = el('div', 'audit-log-item');
+                var top = el('div', 'audit-log-top');
+                top.appendChild(
+                  el('span', 'audit-log-actor', 'بوابة الطوارئ · القسم: ' + (entry.section || ''))
+                );
+                top.appendChild(
+                  el('span', 'audit-log-meta tabular-nums', formatTimestamp(entry.createdAtIso))
+                );
+                item.appendChild(top);
+                item.appendChild(el('p', 'audit-log-summary', entry.summary || ''));
+                rootLogsBody.appendChild(item);
+              });
+            }
+          }
 
           clearNode(logsBody);
           if (!logs.length) {
@@ -1651,10 +1946,15 @@
                 el(
                   'span',
                   'audit-log-actor',
-                  'المسؤول: ' + (entry.actorUsername || 'غير محدد') + ' · القسم: ' + (entry.section || '')
+                  'المسؤول: ' +
+                    (entry.actorUsername || 'غير محدد') +
+                    ' · القسم: ' +
+                    (entry.section || '')
                 )
               );
-              top.appendChild(el('span', 'audit-log-meta tabular-nums', formatTimestamp(entry.createdAtIso)));
+              top.appendChild(
+                el('span', 'audit-log-meta tabular-nums', formatTimestamp(entry.createdAtIso))
+              );
               item.appendChild(top);
               item.appendChild(el('p', 'audit-log-summary', entry.summary || ''));
               logsBody.appendChild(item);
@@ -1681,14 +1981,17 @@
                 el(
                   'strong',
                   'audit-log-actor',
-                  'نسخة محفوظة قبل تعديل: ' + (snap.section || '') + ' (' + formatTimestamp(snap.createdAtIso) + ')'
+                  'نسخة محفوظة (' + (snap.section || '') + ') — ' + formatTimestamp(snap.createdAtIso)
                 )
               );
               info.appendChild(
                 el(
                   'span',
                   'audit-log-meta',
-                  'بواسطة: ' + (snap.actorUsername || '') + ' · ' + (snap.summary || '')
+                  'المرجع: ' +
+                    (snap.actorUsername === 'system_backup' ? 'نسخة نظام' : snap.actorUsername || '') +
+                    ' · ' +
+                    (snap.summary || '')
                 )
               );
               info.appendChild(
@@ -1719,8 +2022,12 @@
                     ' (' +
                     (snap.section || '') +
                     ')',
+                  isRootActor: currentRole === 'root_admin',
                 })
                   .then(function () {
+                    if (typeof window.REBUILD_CALCULATOR_UI === 'function') {
+                      window.REBUILD_CALCULATOR_UI();
+                    }
                     showInlineStatus(
                       statusBox,
                       'تم استرجاع النسخة المحفوظة وتطبيقها على الحاسبة بنجاح.',
@@ -1756,8 +2063,10 @@
     clearNode(adminRoot);
     var wrapper = el('div', 'admin-auth-wrap');
     var card = el('div', 'admin-auth-card');
+    var inRootRoute = isRootPortalRoute();
+    var readyCheck = inRootRoute ? rootBootstrapChecked : bootstrapChecked;
 
-    if (!authReady || (!currentUser && !bootstrapChecked)) {
+    if (!authReady || (!currentUser && !readyCheck)) {
       card.appendChild(el('h1', 'admin-auth-title', 'جارٍ التحقق من حالة البوابة...'));
       wrapper.appendChild(card);
       adminRoot.appendChild(wrapper);
@@ -1765,12 +2074,22 @@
     }
 
     if (currentUser && !currentRole) {
-      card.appendChild(el('h1', 'admin-auth-title', 'الحساب غير مفعّل'));
+      card.appendChild(
+        el(
+          'h1',
+          'admin-auth-title',
+          isFrozenStaffNotice ? 'تم إيقاف البوابة مؤقتاً' : 'الحساب غير مفعّل'
+        )
+      );
       card.appendChild(
         el(
           'p',
           'panel-subheading',
-          'تم إيقاف صلاحية هذا الحساب أو لا يملك صلاحية دخول إلى لوحة الإدارة.'
+          inRootRoute
+            ? 'هذا الحساب لا يملك صلاحية الدخول إلى بوابة الطوارئ والمالك.'
+            : isFrozenStaffNotice
+            ? 'تم تجميد صلاحيات لوحة الإدارة مؤقتاً من قِبل المالك.'
+            : 'تم إيقاف صلاحية هذا الحساب أو لا يملك صلاحية دخول إلى لوحة الإدارة.'
         )
       );
       var unauthActions = el('div', 'admin-auth-actions');
@@ -1785,6 +2104,139 @@
       unauthActions.appendChild(signOutBtn);
       unauthActions.appendChild(backBtn1);
       card.appendChild(unauthActions);
+      wrapper.appendChild(card);
+      adminRoot.appendChild(wrapper);
+      return;
+    }
+
+    if (inRootRoute) {
+      if (!isRootBootstrapped) {
+        card.appendChild(el('h1', 'admin-auth-title', 'تهيئة بوابة المالك والطوارئ لأول مرة'));
+        card.appendChild(
+          el(
+            'p',
+            'panel-subheading',
+            'أنشئ اسم المستخدم وكلمة المرور الخاصة بحساب الطوارئ المخفي. بعد الحفظ تُغلق هذه الشاشة نهائياً ولا يظهر هذا الحساب لأي مستخدم آخر.'
+          )
+        );
+
+        var rSetupForm = el('form', 'calc-form');
+        var rSetupUserIn = el('input', 'field-control');
+        rSetupUserIn.type = 'text';
+        rSetupUserIn.autocomplete = 'username';
+        rSetupUserIn.autocapitalize = 'none';
+        rSetupUserIn.placeholder = 'أدخل اسم المستخدم';
+
+        var rSetupPassField = makePasswordField('أدخل كلمة المرور', 'new-password');
+        var rSetupConfirmField = makePasswordField('أعد إدخال كلمة المرور', 'new-password');
+
+        var rSetupErr = el('p', 'field-error is-hidden');
+        var rSetupBtn = el('button', 'btn btn-primary', 'إنشاء حساب الطوارئ والدخول');
+        rSetupBtn.type = 'submit';
+
+        var rBackSetup = el('button', 'btn btn-secondary', 'العودة للحاسبة');
+        rBackSetup.type = 'button';
+        rBackSetup.addEventListener('click', exitToPublicCalculator);
+
+        rSetupForm.appendChild(
+          makeFieldGroup(
+            'اسم المستخدم',
+            rSetupUserIn,
+            'أحرف إنجليزية وأرقام أو (. _ -) بدون مسافات (3 خانات فأكثر).'
+          )
+        );
+        rSetupForm.appendChild(makeFieldGroup('كلمة المرور', rSetupPassField.wrap));
+        rSetupForm.appendChild(makeFieldGroup('تأكيد كلمة المرور', rSetupConfirmField.wrap));
+        rSetupForm.appendChild(rSetupErr);
+
+        var rSetupActions = el('div', 'admin-auth-actions');
+        rSetupActions.appendChild(rSetupBtn);
+        rSetupActions.appendChild(rBackSetup);
+        rSetupForm.appendChild(rSetupActions);
+
+        rSetupForm.addEventListener('submit', function (e) {
+          e.preventDefault();
+          rSetupErr.classList.add('is-hidden');
+          if (rSetupPassField.input.value !== rSetupConfirmField.input.value) {
+            rSetupErr.textContent = 'كلمتا المرور غير متطابقتين.';
+            rSetupErr.classList.remove('is-hidden');
+            return;
+          }
+          rSetupBtn.disabled = true;
+          isBootstrappingNow = true;
+          window.GRANTS_FIREBASE.bootstrapRootAdmin(
+            rSetupUserIn.value,
+            rSetupPassField.input.value
+          )
+            .then(function (profile) {
+              isBootstrappingNow = false;
+              isRootBootstrapped = true;
+              rootBootstrapChecked = true;
+              authReady = true;
+              currentRole = profile.role;
+              currentUsername = profile.username;
+              activeTab = 'emergency';
+              renderPortalView();
+            })
+            .catch(function (err) {
+              isBootstrappingNow = false;
+              rSetupBtn.disabled = false;
+              rSetupErr.textContent = window.GRANTS_FIREBASE.formatAuthErrorArabic(err);
+              rSetupErr.classList.remove('is-hidden');
+            });
+        });
+
+        card.appendChild(rSetupForm);
+        wrapper.appendChild(card);
+        adminRoot.appendChild(wrapper);
+        return;
+      }
+
+      card.appendChild(el('h1', 'admin-auth-title', 'دخول بوابة المالك والطوارئ'));
+      card.appendChild(
+        el('p', 'panel-subheading', 'بوابة تحكم مطلق واسترجاع احتياطي مخصصة لمالك الموقع فقط.')
+      );
+
+      var rLoginForm = el('form', 'calc-form');
+      var rUserIn = el('input', 'field-control');
+      rUserIn.type = 'text';
+      rUserIn.autocomplete = 'username';
+      rUserIn.autocapitalize = 'none';
+      rUserIn.placeholder = 'أدخل اسم المستخدم';
+
+      var rPassField = makePasswordField('أدخل كلمة المرور', 'current-password');
+
+      var rLoginErr = el('p', 'field-error is-hidden');
+      var rLoginBtn = el('button', 'btn btn-primary', 'تسجيل الدخول');
+      rLoginBtn.type = 'submit';
+
+      var rBackLogin = el('button', 'btn btn-secondary', 'العودة للحاسبة');
+      rBackLogin.type = 'button';
+      rBackLogin.addEventListener('click', exitToPublicCalculator);
+
+      rLoginForm.appendChild(makeFieldGroup('اسم المستخدم', rUserIn));
+      rLoginForm.appendChild(makeFieldGroup('كلمة المرور', rPassField.wrap));
+      rLoginForm.appendChild(rLoginErr);
+
+      var rLoginActions = el('div', 'admin-auth-actions');
+      rLoginActions.appendChild(rLoginBtn);
+      rLoginActions.appendChild(rBackLogin);
+      rLoginForm.appendChild(rLoginActions);
+
+      rLoginForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        rLoginErr.classList.add('is-hidden');
+        rLoginBtn.disabled = true;
+        window.GRANTS_FIREBASE.signInWithUsernamePassword(rUserIn.value, rPassField.input.value).catch(
+          function (err) {
+            rLoginBtn.disabled = false;
+            rLoginErr.textContent = window.GRANTS_FIREBASE.formatAuthErrorArabic(err);
+            rLoginErr.classList.remove('is-hidden');
+          }
+        );
+      });
+
+      card.appendChild(rLoginForm);
       wrapper.appendChild(card);
       adminRoot.appendChild(wrapper);
       return;
@@ -1933,7 +2385,8 @@
     }
 
     clearNode(adminRoot);
-    var isSuper = currentRole === 'super_admin';
+    var isRoot = currentRole === 'root_admin';
+    var isSuper = currentRole === 'super_admin' || isRoot;
 
     var header = el('header', 'site-header');
     var headerInner = el('div', 'header-inner admin-header-row');
@@ -1943,7 +2396,11 @@
       el(
         'h1',
         'site-title',
-        isSuper ? 'لوحة السوبر أدمن — التحليلات والتحكم الكامل' : 'لوحة الأدمن — التحليلات العامة'
+        isRoot
+          ? 'لوحة المالك والطوارئ — التحكم المطلق'
+          : isSuper
+          ? 'لوحة السوبر أدمن — التحليلات والتحكم الكامل'
+          : 'لوحة الأدمن — التحليلات العامة'
       )
     );
     titleWrap.appendChild(
@@ -1953,7 +2410,9 @@
         'الحساب: ' +
           (currentUsername || (currentUser.email ? currentUser.email.split('@')[0] : '')) +
           ' · ' +
-          (isSuper
+          (isRoot
+            ? 'تحكم مطلق بالموقع والنسخ الاحتياطية وتجميد وإدارة كل الحسابات.'
+            : isSuper
             ? 'صلاحيات كاملة لتعديل القواعد والمؤسسات وإدارة الحسابات.'
             : 'عرض الإحصائيات العامة للزيارات والعمليات الحسابية فقط.')
       )
@@ -1981,15 +2440,30 @@
 
     if (isSuper) {
       var tabsBar = el('nav', 'admin-tabs');
-      var tabs = [
-        { id: 'analytics', label: 'التحليلات العامة' },
-        { id: 'texts', label: 'النصوص والتنويهات' },
-        { id: 'scoring', label: 'المعادلات والنقاط' },
-        { id: 'institutions', label: 'المؤسسات والفروع' },
-        { id: 'conditions', label: 'الشروط والألوية' },
-        { id: 'audit', label: 'سجل التعديلات والنسخ' },
-        { id: 'staff', label: 'الحسابات والنسخ الاحتياطي' },
-      ];
+      var tabs = isRoot
+        ? [
+            { id: 'emergency', label: 'التحكم الطارئ والحماية' },
+            { id: 'audit', label: 'سجل التعديلات والنسخ' },
+            { id: 'staff', label: 'التحكم بكل الأدمن' },
+            { id: 'analytics', label: 'التحليلات العامة' },
+            { id: 'texts', label: 'النصوص والتنويهات' },
+            { id: 'scoring', label: 'المعادلات والنقاط' },
+            { id: 'institutions', label: 'المؤسسات والفروع' },
+            { id: 'conditions', label: 'الشروط والألوية' },
+          ]
+        : [
+            { id: 'analytics', label: 'التحليلات العامة' },
+            { id: 'texts', label: 'النصوص والتنويهات' },
+            { id: 'scoring', label: 'المعادلات والنقاط' },
+            { id: 'institutions', label: 'المؤسسات والفروع' },
+            { id: 'conditions', label: 'الشروط والألوية' },
+            { id: 'audit', label: 'سجل التعديلات والنسخ' },
+            { id: 'staff', label: 'الحسابات والنسخ الاحتياطي' },
+          ];
+
+      if (!isRoot && activeTab === 'emergency') {
+        activeTab = 'analytics';
+      }
 
       tabs.forEach(function (tab) {
         var btn = el(
@@ -2006,7 +2480,9 @@
       });
       main.appendChild(tabsBar);
 
-      if (activeTab === 'analytics') {
+      if (activeTab === 'emergency' && isRoot) {
+        main.appendChild(buildEmergencyControlTab());
+      } else if (activeTab === 'analytics') {
         main.appendChild(buildAnalyticsSection(true));
       } else if (activeTab === 'texts') {
         main.appendChild(buildTextsEditorTab());
@@ -2030,9 +2506,30 @@
   }
 
   function ensureBootstrapChecked() {
-    if (!window.GRANTS_FIREBASE || bootstrapChecked) {
+    if (!window.GRANTS_FIREBASE) {
       return;
     }
+    if (isRootPortalRoute()) {
+      if (rootBootstrapChecked) return;
+      window.GRANTS_FIREBASE.isRootBootstrapped()
+        .then(function (flag) {
+          isRootBootstrapped = Boolean(flag);
+          rootBootstrapChecked = true;
+          if (isPortalRoute()) {
+            renderPortalView();
+          }
+        })
+        .catch(function () {
+          isRootBootstrapped = true;
+          rootBootstrapChecked = true;
+          if (isPortalRoute()) {
+            renderPortalView();
+          }
+        });
+      return;
+    }
+
+    if (bootstrapChecked) return;
     window.GRANTS_FIREBASE.isSystemBootstrapped()
       .then(function (flag) {
         isBootstrapped = Boolean(flag);
@@ -2050,12 +2547,58 @@
       });
   }
 
+  function resolveActiveRouteProfile(user) {
+    if (!window.GRANTS_FIREBASE || !user) return;
+    if (isBootstrappingNow) return;
+
+    authReady = false;
+    isFrozenStaffNotice = false;
+    if (isPortalRoute()) {
+      renderPortalView();
+    }
+
+    var resolver = isRootPortalRoute()
+      ? window.GRANTS_FIREBASE.resolveRootProfile(user)
+      : window.GRANTS_FIREBASE.resolveUserProfile(user);
+
+    resolver
+      .then(function (profile) {
+        authReady = true;
+        currentRole = profile ? profile.role : null;
+        currentUsername = profile ? profile.username : '';
+        isFrozenStaffNotice = Boolean(profile && profile.frozen);
+        if (currentRole === 'root_admin') {
+          isRootBootstrapped = true;
+          rootBootstrapChecked = true;
+          activeTab = 'emergency';
+        } else if (currentRole) {
+          isBootstrapped = true;
+          bootstrapChecked = true;
+        }
+        if (isPortalRoute()) {
+          renderPortalView();
+        }
+      })
+      .catch(function () {
+        authReady = true;
+        currentRole = null;
+        currentUsername = '';
+        if (isPortalRoute()) {
+          renderPortalView();
+        }
+      });
+  }
+
   function syncPortalVisibility() {
     if (isPortalRoute()) {
       publicShell.classList.add('is-hidden');
       adminRoot.classList.remove('is-hidden');
       ensureBootstrapChecked();
-      renderPortalView();
+      if (currentUser) {
+        resolveActiveRouteProfile(currentUser);
+      } else {
+        renderPortalView();
+      }
     } else {
       adminRoot.classList.add('is-hidden');
       publicShell.classList.remove('is-hidden');
@@ -2069,93 +2612,97 @@
         authReady = true;
         currentRole = null;
         currentUsername = '';
+        isFrozenStaffNotice = false;
         if (isPortalRoute()) {
           ensureBootstrapChecked();
           renderPortalView();
         }
         return;
       }
-      if (isBootstrappingNow) {
-        return;
-      }
-      authReady = false;
-      if (isPortalRoute()) {
-        renderPortalView();
-      }
-      window.GRANTS_FIREBASE.resolveUserProfile(user)
-        .then(function (profile) {
-          authReady = true;
-          currentRole = profile ? profile.role : null;
-          currentUsername = profile ? profile.username : '';
-          isBootstrapped = true;
-          bootstrapChecked = true;
-          if (isPortalRoute()) {
-            renderPortalView();
-          }
-        })
-        .catch(function () {
-          authReady = true;
-          currentRole = null;
-          currentUsername = '';
-          if (isPortalRoute()) {
-            renderPortalView();
-          }
-        });
+      resolveActiveRouteProfile(user);
     });
   } else {
     authReady = true;
     bootstrapChecked = true;
+    rootBootstrapChecked = true;
   }
 
-  function initSecretLogoGesture() {
-    var engLogo = document.getElementById('partner-logo-eng');
-    var tasharakLogo = document.getElementById('partner-logo-tasharak');
-    if (!engLogo || !tasharakLogo) {
-      return;
-    }
-
-    var seqStep = 0; // 0 -> eng(1) -> eng(2) -> tasharak(3) -> tasharak(open)
-    var lastTapTime = 0;
+  function initSecretGestures() {
     var TIMEOUT_MS = 3500;
 
-    function handleGestureTap(which) {
-      var now = Date.now();
-      if (now - lastTapTime > TIMEOUT_MS) {
-        seqStep = 0;
-      }
-      lastTapTime = now;
+    // 1) فتح بوابة الأدمن/السوبر أدمن: شعار الهندسة مرتين ثم شعار تشارك مرتين
+    var engLogo = document.getElementById('partner-logo-eng');
+    var tasharakLogo = document.getElementById('partner-logo-tasharak');
+    if (engLogo && tasharakLogo) {
+      var seqStep = 0;
+      var lastLogoTap = 0;
 
-      if (which === 'eng') {
-        if (seqStep === 0) seqStep = 1;
-        else if (seqStep === 1) seqStep = 2;
-        else if (seqStep === 2) seqStep = 2;
-        else seqStep = 1;
-      } else if (which === 'tasharak') {
-        if (seqStep === 2) seqStep = 3;
-        else if (seqStep === 3) {
+      var handleLogoTap = function (which) {
+        var now = Date.now();
+        if (now - lastLogoTap > TIMEOUT_MS) {
           seqStep = 0;
-          window.location.hash = PORTAL_HASH;
+        }
+        lastLogoTap = now;
+
+        if (which === 'eng') {
+          if (seqStep === 0) seqStep = 1;
+          else if (seqStep === 1) seqStep = 2;
+          else if (seqStep === 2) seqStep = 2;
+          else seqStep = 1;
+        } else if (which === 'tasharak') {
+          if (seqStep === 2) seqStep = 3;
+          else if (seqStep === 3) {
+            seqStep = 0;
+            window.location.hash = PORTAL_HASH;
+            syncPortalVisibility();
+            try {
+              window.scrollTo({ top: 0, behavior: 'auto' });
+            } catch (e) {
+              window.scrollTo(0, 0);
+            }
+          } else {
+            seqStep = 0;
+          }
+        }
+      };
+
+      engLogo.addEventListener('click', function () {
+        handleLogoTap('eng');
+      });
+      tasharakLogo.addEventListener('click', function () {
+        handleLogoTap('tasharak');
+      });
+    }
+
+    // 2) فتح بوابة المالك والطوارئ المخفية: الضغط 3 مرات متتالية على «تنويه: هذا موقع غير رسمي»
+    var disclaimerTrigger = document.getElementById('disclaimer-trigger');
+    if (disclaimerTrigger) {
+      var discTapCount = 0;
+      var lastDiscTap = 0;
+
+      disclaimerTrigger.addEventListener('click', function () {
+        var now = Date.now();
+        if (now - lastDiscTap > TIMEOUT_MS) {
+          discTapCount = 0;
+        }
+        lastDiscTap = now;
+        discTapCount += 1;
+
+        if (discTapCount >= 3) {
+          discTapCount = 0;
+          window.location.hash = ROOT_HASH;
           syncPortalVisibility();
           try {
             window.scrollTo({ top: 0, behavior: 'auto' });
           } catch (e) {
             window.scrollTo(0, 0);
           }
-        } else {
-          seqStep = 0;
         }
-      }
+      });
     }
-
-    engLogo.addEventListener('click', function () {
-      handleGestureTap('eng');
-    });
-    tasharakLogo.addEventListener('click', function () {
-      handleGestureTap('tasharak');
-    });
   }
 
-  initSecretLogoGesture();
+  initSecretGestures();
   window.addEventListener('hashchange', syncPortalVisibility);
   syncPortalVisibility();
 })();

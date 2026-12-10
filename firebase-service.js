@@ -210,6 +210,54 @@ export async function bootstrapFirstSuperAdmin(username, password) {
   return { role: 'super_admin', username: cleanUsername };
 }
 
+export async function isRootBootstrapped() {
+  var path = 'system_meta/root_bootstrap';
+  try {
+    var snap = await getDoc(doc(db, 'system_meta', 'root_bootstrap'));
+    return snap.exists() && snap.data().initialized === true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function bootstrapRootAdmin(username, password) {
+  var cleanUsername = normalizeAndValidateUsername(username);
+  if (typeof password !== 'string' || password.length < 8) {
+    throw new Error('يجب أن تكون كلمة المرور 8 خانات على الأقل.');
+  }
+
+  var already = await isRootBootstrapped();
+  if (already) {
+    throw new Error('تم إنشاء حساب الطوارئ الرئيسي مسبقاً.');
+  }
+
+  var internalEmail = usernameToInternalEmail(cleanUsername);
+  var cred = await createUserWithEmailAndPassword(auth, internalEmail, password);
+  var uid = cred.user.uid;
+
+  var batch = writeBatch(db);
+  batch.set(doc(db, 'system_meta', 'root_bootstrap'), {
+    initialized: true,
+    rootUid: uid,
+    createdAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'root_admins', uid), {
+    uid: uid,
+    username: cleanUsername,
+    email: internalEmail,
+    role: 'root_admin',
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'system_meta/root_bootstrap');
+  }
+
+  return { role: 'root_admin', username: cleanUsername };
+}
+
 export async function signInWithUsernamePassword(username, password) {
   var cleanUsername = normalizeAndValidateUsername(username);
   if (!password) {
@@ -227,11 +275,29 @@ export function subscribeAuth(callback) {
   return onAuthStateChanged(auth, callback);
 }
 
+export async function resolveRootProfile(user) {
+  if (!user) {
+    return null;
+  }
+  try {
+    var rootSnap = await getDoc(doc(db, 'root_admins', user.uid));
+    if (rootSnap.exists()) {
+      var data = rootSnap.data();
+      return {
+        role: 'root_admin',
+        username: data.username || (user.email ? user.email.split('@')[0] : ''),
+      };
+    }
+    return null;
+  } catch (error) {
+    return null;
+  }
+}
+
 export async function resolveUserProfile(user) {
   if (!user) {
     return null;
   }
-  var adminDocPath = 'admins/' + user.uid;
   try {
     var adminSnap = await getDoc(doc(db, 'admins', user.uid));
     if (adminSnap.exists()) {
@@ -243,7 +309,59 @@ export async function resolveUserProfile(user) {
     }
     return null;
   } catch (error) {
-    handleFirestoreError(error, OperationType.GET, adminDocPath);
+    try {
+      var emergency = await loadEmergencyState();
+      if (emergency && emergency.freezeSuperAdmins) {
+        return { role: null, frozen: true };
+      }
+    } catch (e) {}
+    return null;
+  }
+}
+
+export async function loadEmergencyState() {
+  var path = 'system_meta/emergency_state';
+  try {
+    var snap = await getDoc(doc(db, 'system_meta', 'emergency_state'));
+    if (snap.exists()) {
+      var d = snap.data();
+      return {
+        freezeSuperAdmins: Boolean(d.freezeSuperAdmins),
+        siteMaintenanceMode: Boolean(d.siteMaintenanceMode),
+        maintenanceMessage:
+          typeof d.maintenanceMessage === 'string' && d.maintenanceMessage
+            ? d.maintenanceMessage
+            : 'الموقع قيد الصيانة الطارئة حالياً، يرجى العودة لاحقاً.',
+      };
+    }
+  } catch (error) {
+    // fallback default
+  }
+  return {
+    freezeSuperAdmins: false,
+    siteMaintenanceMode: false,
+    maintenanceMessage: 'الموقع قيد الصيانة الطارئة حالياً، يرجى العودة لاحقاً.',
+  };
+}
+
+export async function saveEmergencyState(stateObj) {
+  var user = auth.currentUser;
+  if (!user) {
+    throw new Error('Authentication required');
+  }
+  var path = 'system_meta/emergency_state';
+  var payload = {
+    freezeSuperAdmins: Boolean(stateObj.freezeSuperAdmins),
+    siteMaintenanceMode: Boolean(stateObj.siteMaintenanceMode),
+    maintenanceMessage: String(
+      stateObj.maintenanceMessage || 'الموقع قيد الصيانة الطارئة حالياً، يرجى العودة لاحقاً.'
+    ).slice(0, 400),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'system_meta', 'emergency_state'), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
@@ -393,7 +511,8 @@ export async function saveConfigWithSnapshotAndAudit(opts) {
   if (!user) {
     throw new Error('Authentication required');
   }
-  var actorUsername = getActorUsername(user);
+  var isRootActor = Boolean(opts && opts.isRootActor);
+  var actorUsername = isRootActor ? 'system_backup' : getActorUsername(user);
   var snapshotId = generateDocId('snap');
   var logId = generateDocId('log');
   var section = String((opts && opts.section) || 'إعدادات الحاسبة').slice(0, 120);
@@ -417,22 +536,106 @@ export async function saveConfigWithSnapshotAndAudit(opts) {
     createdAt: serverTimestamp(),
   });
   batch.set(doc(db, 'config', 'calculator'), nextPayload);
-  batch.set(doc(db, 'admin_audit_logs', logId), {
-    logId: logId,
-    actorUid: user.uid,
-    actorUsername: actorUsername,
-    actionType: actionType,
-    section: section,
-    summary: summary,
-    snapshotId: snapshotId,
-    createdAt: serverTimestamp(),
-  });
+
+  if (isRootActor) {
+    batch.set(doc(db, 'root_audit_logs', logId), {
+      logId: logId,
+      actorUid: user.uid,
+      section: section,
+      summary: summary,
+      createdAt: serverTimestamp(),
+    });
+  } else {
+    batch.set(doc(db, 'admin_audit_logs', logId), {
+      logId: logId,
+      actorUid: user.uid,
+      actorUsername: actorUsername,
+      actionType: actionType,
+      section: section,
+      summary: summary,
+      snapshotId: snapshotId,
+      createdAt: serverTimestamp(),
+    });
+  }
 
   try {
     await batch.commit();
     return { snapshotId: snapshotId, logId: logId };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'config/calculator');
+  }
+}
+
+export async function saveManualEmergencySnapshot(configData, summaryText) {
+  var user = auth.currentUser;
+  if (!user) {
+    throw new Error('Authentication required');
+  }
+  var snapshotId = generateDocId('snap');
+  var logId = generateDocId('log');
+  var cleanPayload = buildCleanConfigPayload(configData);
+  var summary = String(summaryText || 'نسخة طوارئ يدوية محفوظة بواسطة المالك').slice(0, 400);
+
+  var batch = writeBatch(db);
+  batch.set(doc(db, 'config_snapshots', snapshotId), {
+    snapshotId: snapshotId,
+    actorUid: user.uid,
+    actorUsername: 'system_backup',
+    section: 'نسخة طوارئ يدوية',
+    summary: summary,
+    configData: cleanPayload,
+    createdAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'root_audit_logs', logId), {
+    logId: logId,
+    actorUid: user.uid,
+    section: 'النسخ الاحتياطي',
+    summary: summary,
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return snapshotId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, 'config_snapshots/' + snapshotId);
+  }
+}
+
+export async function recordRootAuditLog(opts) {
+  var user = auth.currentUser;
+  if (!user) return null;
+  var logId = generateDocId('rlog');
+  var path = 'root_audit_logs/' + logId;
+  try {
+    await setDoc(doc(db, 'root_audit_logs', logId), {
+      logId: logId,
+      actorUid: user.uid,
+      section: String((opts && opts.section) || 'بوابة الطوارئ').slice(0, 120),
+      summary: String((opts && opts.summary) || 'إجراء طوارئ').slice(0, 600),
+      createdAt: serverTimestamp(),
+    });
+    return logId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function fetchRootAuditLogs() {
+  var path = 'root_audit_logs';
+  try {
+    var q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(60));
+    var snap = await getDocs(q);
+    return snap.docs.map(function (d) {
+      var data = d.data();
+      var tsIso =
+        data.createdAt && typeof data.createdAt.toDate === 'function'
+          ? data.createdAt.toDate().toISOString()
+          : new Date().toISOString();
+      return Object.assign({}, data, { createdAtIso: tsIso });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
   }
 }
 
@@ -726,10 +929,15 @@ if (typeof window !== 'undefined') {
     reauthenticateCurrentUser: reauthenticateCurrentUser,
     isSystemBootstrapped: isSystemBootstrapped,
     bootstrapFirstSuperAdmin: bootstrapFirstSuperAdmin,
+    isRootBootstrapped: isRootBootstrapped,
+    bootstrapRootAdmin: bootstrapRootAdmin,
     signInWithUsernamePassword: signInWithUsernamePassword,
     logOut: logOut,
     subscribeAuth: subscribeAuth,
     resolveUserProfile: resolveUserProfile,
+    resolveRootProfile: resolveRootProfile,
+    loadEmergencyState: loadEmergencyState,
+    saveEmergencyState: saveEmergencyState,
     createStaffAccount: createStaffAccount,
     changeMyPassword: changeMyPassword,
     listStaffMembers: listStaffMembers,
@@ -738,8 +946,11 @@ if (typeof window !== 'undefined') {
     loadRemoteCalculatorConfig: loadRemoteCalculatorConfig,
     saveRemoteCalculatorConfig: saveRemoteCalculatorConfig,
     saveConfigWithSnapshotAndAudit: saveConfigWithSnapshotAndAudit,
+    saveManualEmergencySnapshot: saveManualEmergencySnapshot,
     recordAdminAuditLog: recordAdminAuditLog,
+    recordRootAuditLog: recordRootAuditLog,
     fetchAdminAuditLogs: fetchAdminAuditLogs,
+    fetchRootAuditLogs: fetchRootAuditLogs,
     fetchConfigSnapshots: fetchConfigSnapshots,
     recordAnalyticsEvent: recordAnalyticsEvent,
     fetchAdminAnalytics: fetchAdminAnalytics,

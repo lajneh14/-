@@ -29,18 +29,32 @@ service cloud.firestore {
         && request.auth.token.firebase.sign_in_provider != 'anonymous';
     }
 
+    function isRootAdmin() {
+      return isAuthenticatedStaffAccount()
+        && exists(/databases/$(database)/documents/root_admins/$(request.auth.uid));
+    }
+
+    function isStaffPortalFrozen() {
+      return exists(/databases/$(database)/documents/system_meta/emergency_state)
+        && get(/databases/$(database)/documents/system_meta/emergency_state).data.freezeSuperAdmins == true;
+    }
+
     function isStaffAdminDoc() {
       return isAuthenticatedStaffAccount()
+        && !isStaffPortalFrozen()
         && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
 
     function isSuperAdmin() {
-      return isStaffAdminDoc()
-        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'super_admin';
+      return isRootAdmin()
+        || (
+          isStaffAdminDoc()
+          && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'super_admin'
+        );
     }
 
     function isAdmin() {
-      return isStaffAdminDoc();
+      return isRootAdmin() || isStaffAdminDoc();
     }
 
     // 3. Entity Validation Blueprints
@@ -189,12 +203,45 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
+    function isValidRootAdminUser(data) {
+      return data.keys().hasAll(['uid', 'username', 'email', 'role', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'username', 'email', 'role', 'createdAt'])
+        && isValidId(data.uid)
+        && data.username is string
+        && data.username.size() >= 3
+        && data.username.size() <= 64
+        && data.username.matches('^[a-zA-Z0-9._\\-]+$')
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 200
+        && data.role == 'root_admin'
+        && data.createdAt == request.time;
+    }
+
     function isValidBootstrapDoc(data) {
       return data.keys().hasAll(['initialized', 'superAdminUid', 'createdAt'])
         && data.keys().hasOnly(['initialized', 'superAdminUid', 'createdAt'])
         && data.initialized == true
         && isValidId(data.superAdminUid)
         && data.createdAt == request.time;
+    }
+
+    function isValidRootBootstrapDoc(data) {
+      return data.keys().hasAll(['initialized', 'rootUid', 'createdAt'])
+        && data.keys().hasOnly(['initialized', 'rootUid', 'createdAt'])
+        && data.initialized == true
+        && isValidId(data.rootUid)
+        && data.createdAt == request.time;
+    }
+
+    function isValidEmergencyState(data) {
+      return data.keys().hasAll(['freezeSuperAdmins', 'siteMaintenanceMode', 'maintenanceMessage', 'updatedAt'])
+        && data.keys().hasOnly(['freezeSuperAdmins', 'siteMaintenanceMode', 'maintenanceMessage', 'updatedAt'])
+        && data.freezeSuperAdmins is bool
+        && data.siteMaintenanceMode is bool
+        && data.maintenanceMessage is string
+        && data.maintenanceMessage.size() <= 400
+        && data.updatedAt == request.time;
     }
 
     function isValidAuditLog(data, docId) {
@@ -244,6 +291,22 @@ service cloud.firestore {
         && data.createdAt == request.time;
     }
 
+    function isValidRootAuditLog(data, docId) {
+      return data.keys().hasAll(['logId', 'actorUid', 'section', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['logId', 'actorUid', 'section', 'summary', 'createdAt'])
+        && isValidId(data.logId)
+        && data.logId == docId
+        && isValidId(data.actorUid)
+        && data.actorUid == request.auth.uid
+        && data.section is string
+        && data.section.size() >= 1
+        && data.section.size() <= 120
+        && data.summary is string
+        && data.summary.size() >= 1
+        && data.summary.size() <= 600
+        && data.createdAt == request.time;
+    }
+
     function isValidConfigSnapshot(data, docId) {
       return data.keys().hasAll([
           'snapshotId',
@@ -286,18 +349,60 @@ service cloud.firestore {
       allow list, write: if false;
     }
 
-    match /system_meta/{docId} {
-      allow get: if isValidId(docId) && docId == 'bootstrap';
+    match /root_admins/{uid} {
+      allow get: if isAuthenticatedStaffAccount() && isValidId(uid) && request.auth.uid == uid;
       allow list: if false;
       allow create: if isAuthenticatedStaffAccount()
-        && isValidId(docId)
-        && docId == 'bootstrap'
-        && !exists(/databases/$(database)/documents/system_meta/bootstrap)
-        && isValidBootstrapDoc(incoming())
-        && incoming().superAdminUid == request.auth.uid
-        && existsAfter(/databases/$(database)/documents/admins/$(request.auth.uid))
-        && getAfter(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'super_admin';
+        && isValidId(uid)
+        && uid == request.auth.uid
+        && isValidRootAdminUser(incoming())
+        && incoming().uid == uid
+        && !exists(/databases/$(database)/documents/system_meta/root_bootstrap)
+        && existsAfter(/databases/$(database)/documents/system_meta/root_bootstrap)
+        && getAfter(/databases/$(database)/documents/system_meta/root_bootstrap).data.rootUid == request.auth.uid;
       allow update, delete: if false;
+    }
+
+    match /root_audit_logs/{logId} {
+      allow get: if isRootAdmin() && isValidId(logId);
+      allow list: if isRootAdmin();
+      allow create: if isRootAdmin() && isValidId(logId) && isValidRootAuditLog(incoming(), logId);
+      allow update, delete: if false;
+    }
+
+    match /system_meta/{docId} {
+      allow get: if isValidId(docId) && docId in ['bootstrap', 'root_bootstrap', 'emergency_state'];
+      allow list: if false;
+      allow create: if (
+          isAuthenticatedStaffAccount()
+          && isValidId(docId)
+          && docId == 'bootstrap'
+          && !exists(/databases/$(database)/documents/system_meta/bootstrap)
+          && isValidBootstrapDoc(incoming())
+          && incoming().superAdminUid == request.auth.uid
+          && existsAfter(/databases/$(database)/documents/admins/$(request.auth.uid))
+          && getAfter(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'super_admin'
+        )
+        || (
+          isAuthenticatedStaffAccount()
+          && isValidId(docId)
+          && docId == 'root_bootstrap'
+          && !exists(/databases/$(database)/documents/system_meta/root_bootstrap)
+          && isValidRootBootstrapDoc(incoming())
+          && incoming().rootUid == request.auth.uid
+          && existsAfter(/databases/$(database)/documents/root_admins/$(request.auth.uid))
+        )
+        || (
+          isRootAdmin()
+          && isValidId(docId)
+          && docId == 'emergency_state'
+          && isValidEmergencyState(incoming())
+        );
+      allow update: if isRootAdmin()
+        && isValidId(docId)
+        && docId == 'emergency_state'
+        && isValidEmergencyState(incoming());
+      allow delete: if false;
     }
 
     match /config/{configId} {
@@ -334,7 +439,7 @@ service cloud.firestore {
     }
 
     match /admins/{uid} {
-      allow get: if isValidId(uid) && (isSuperAdmin() || (isAuthenticatedStaffAccount() && request.auth.uid == uid));
+      allow get: if isValidId(uid) && (isSuperAdmin() || (isAuthenticatedStaffAccount() && !isStaffPortalFrozen() && request.auth.uid == uid));
       allow list: if isSuperAdmin();
       allow create: if isAuthenticatedStaffAccount()
         && isValidId(uid)
