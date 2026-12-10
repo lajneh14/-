@@ -26,6 +26,7 @@ import {
   getCountFromServer,
   serverTimestamp,
   writeBatch,
+  onSnapshot,
 } from 'firebase/firestore';
 import firebaseConfig from './firebase-applet-config.json';
 
@@ -299,20 +300,56 @@ export async function resolveUserProfile(user) {
     return null;
   }
   try {
-    var adminSnap = await getDoc(doc(db, 'admins', user.uid));
-    if (adminSnap.exists()) {
-      var data = adminSnap.data();
-      return {
-        role: data.role || null,
-        username: data.username || (user.email ? user.email.split('@')[0] : ''),
-      };
+    var tokenResult = null;
+    try {
+      tokenResult = await user.getIdTokenResult();
+    } catch (e) {}
+    var authTimeMs =
+      tokenResult && tokenResult.authTime ? Date.parse(tokenResult.authTime) : 0;
+
+    var results = await Promise.all([
+      getDoc(doc(db, 'admins', user.uid)),
+      loadEmergencyState(),
+    ]);
+    var adminSnap = results[0];
+    var emergency = results[1];
+
+    if (emergency && emergency.freezeSuperAdmins) {
+      return { role: null, frozen: true, reason: 'frozen' };
     }
-    return null;
+    if (!adminSnap.exists()) {
+      return null;
+    }
+
+    var data = adminSnap.data();
+    if (data.passwordWiped === true) {
+      return { role: null, wiped: true, reason: 'password_wiped' };
+    }
+    if (
+      emergency &&
+      emergency.sessionsInvalidatedAtMs &&
+      (!authTimeMs || authTimeMs < emergency.sessionsInvalidatedAtMs)
+    ) {
+      return { role: null, sessionRevoked: true, reason: 'session_revoked' };
+    }
+    var userRevokedMs =
+      data.lastSessionRevokedAt && typeof data.lastSessionRevokedAt.toMillis === 'function'
+        ? data.lastSessionRevokedAt.toMillis()
+        : 0;
+    if (userRevokedMs && (!authTimeMs || authTimeMs < userRevokedMs)) {
+      return { role: null, sessionRevoked: true, reason: 'session_revoked' };
+    }
+
+    return {
+      role: data.role || null,
+      username: data.username || (user.email ? user.email.split('@')[0] : ''),
+      mustChangePassword: Boolean(data.mustChangePassword),
+    };
   } catch (error) {
     try {
-      var emergency = await loadEmergencyState();
-      if (emergency && emergency.freezeSuperAdmins) {
-        return { role: null, frozen: true };
+      var fallbackEmergency = await loadEmergencyState();
+      if (fallbackEmergency && fallbackEmergency.freezeSuperAdmins) {
+        return { role: null, frozen: true, reason: 'frozen' };
       }
     } catch (e) {}
     return null;
@@ -320,11 +357,14 @@ export async function resolveUserProfile(user) {
 }
 
 export async function loadEmergencyState() {
-  var path = 'system_meta/emergency_state';
   try {
     var snap = await getDoc(doc(db, 'system_meta', 'emergency_state'));
     if (snap.exists()) {
       var d = snap.data();
+      var invMs =
+        d.sessionsInvalidatedAt && typeof d.sessionsInvalidatedAt.toMillis === 'function'
+          ? d.sessionsInvalidatedAt.toMillis()
+          : 0;
       return {
         freezeSuperAdmins: Boolean(d.freezeSuperAdmins),
         siteMaintenanceMode: Boolean(d.siteMaintenanceMode),
@@ -332,6 +372,8 @@ export async function loadEmergencyState() {
           typeof d.maintenanceMessage === 'string' && d.maintenanceMessage
             ? d.maintenanceMessage
             : 'الموقع قيد الصيانة الطارئة حالياً، يرجى العودة لاحقاً.',
+        sessionsInvalidatedAt: d.sessionsInvalidatedAt || null,
+        sessionsInvalidatedAtMs: invMs,
       };
     }
   } catch (error) {
@@ -341,6 +383,8 @@ export async function loadEmergencyState() {
     freezeSuperAdmins: false,
     siteMaintenanceMode: false,
     maintenanceMessage: 'الموقع قيد الصيانة الطارئة حالياً، يرجى العودة لاحقاً.',
+    sessionsInvalidatedAt: null,
+    sessionsInvalidatedAtMs: 0,
   };
 }
 
@@ -350,6 +394,7 @@ export async function saveEmergencyState(stateObj) {
     throw new Error('Authentication required');
   }
   var path = 'system_meta/emergency_state';
+  var current = await loadEmergencyState();
   var payload = {
     freezeSuperAdmins: Boolean(stateObj.freezeSuperAdmins),
     siteMaintenanceMode: Boolean(stateObj.siteMaintenanceMode),
@@ -358,11 +403,205 @@ export async function saveEmergencyState(stateObj) {
     ).slice(0, 400),
     updatedAt: serverTimestamp(),
   };
+  if (stateObj.revokeAllSessionsNow) {
+    payload.sessionsInvalidatedAt = serverTimestamp();
+  } else if (current && current.sessionsInvalidatedAt) {
+    payload.sessionsInvalidatedAt = current.sessionsInvalidatedAt;
+  }
   try {
     await setDoc(doc(db, 'system_meta', 'emergency_state'), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+}
+
+export async function revokeAllStaffSessionsAndWipePasswords(opts) {
+  var user = auth.currentUser;
+  if (!user) {
+    throw new Error('Authentication required');
+  }
+  var wipePasswords = Boolean(opts && opts.wipePasswords);
+  var alsoFreeze = Boolean(opts && opts.alsoFreeze);
+  var currentEmergency = await loadEmergencyState();
+  var adminsSnap = await getDocs(query(collection(db, 'admins'), limit(100)));
+
+  var batch = writeBatch(db);
+  batch.set(doc(db, 'system_meta', 'emergency_state'), {
+    freezeSuperAdmins: alsoFreeze ? true : Boolean(currentEmergency.freezeSuperAdmins),
+    siteMaintenanceMode: Boolean(currentEmergency.siteMaintenanceMode),
+    maintenanceMessage: String(
+      currentEmergency.maintenanceMessage || 'الموقع قيد الصيانة الطارئة حالياً، يرجى العودة لاحقاً.'
+    ).slice(0, 400),
+    sessionsInvalidatedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  adminsSnap.docs.forEach(function (d) {
+    if (wipePasswords) {
+      batch.update(d.ref, {
+        passwordWiped: true,
+        mustChangePassword: true,
+        passwordWipedAt: serverTimestamp(),
+        lastSessionRevokedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.update(d.ref, {
+        lastSessionRevokedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  });
+
+  var logId = generateDocId('rlog');
+  batch.set(doc(db, 'root_audit_logs', logId), {
+    logId: logId,
+    actorUid: user.uid,
+    section: 'التحكم الطارئ',
+    summary: wipePasswords
+      ? 'إيقاف كل الجلسات وشطب كلمات مرور جميع الحسابات (' + adminsSnap.size + ' حساب) دون حذف المستخدمين'
+      : 'إيقاف جميع الجلسات النشطة فوراً (' + adminsSnap.size + ' حساب) دون حذف المستخدمين',
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return { affectedCount: adminsSnap.size, wipePasswords: wipePasswords };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'system_meta/emergency_state');
+  }
+}
+
+export async function revokeOrWipeSingleStaff(uid, mode) {
+  var user = auth.currentUser;
+  if (!user) {
+    throw new Error('Authentication required');
+  }
+  var path = 'admins/' + uid;
+  var updates = { updatedAt: serverTimestamp() };
+  if (mode === 'wipe_password') {
+    updates.passwordWiped = true;
+    updates.mustChangePassword = true;
+    updates.passwordWipedAt = serverTimestamp();
+    updates.lastSessionRevokedAt = serverTimestamp();
+  } else if (mode === 'reactivate_force_change') {
+    updates.passwordWiped = false;
+    updates.mustChangePassword = true;
+    updates.lastSessionRevokedAt = serverTimestamp();
+  } else {
+    updates.lastSessionRevokedAt = serverTimestamp();
+  }
+  try {
+    await updateDoc(doc(db, 'admins', uid), updates);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function completeForcedPasswordChange(newPassword) {
+  var user = auth.currentUser;
+  if (!user) {
+    throw new Error('يرجى تسجيل الدخول أولاً.');
+  }
+  if (typeof newPassword !== 'string' || newPassword.length < 8) {
+    throw new Error('يجب أن تكون كلمة المرور الجديدة 8 خانات على الأقل.');
+  }
+  await updatePassword(user, newPassword);
+  var path = 'admins/' + user.uid;
+  try {
+    await updateDoc(doc(db, 'admins', user.uid), {
+      mustChangePassword: false,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export function subscribeStaffSessionWatch(uid, onInvalidated) {
+  if (!uid || typeof onInvalidated !== 'function') {
+    return function () {};
+  }
+  var stopped = false;
+  var lastEmergency = null;
+  var lastAdmin = null;
+
+  async function evaluate() {
+    if (stopped) return;
+    var user = auth.currentUser;
+    if (!user || user.uid !== uid) return;
+    var authTimeMs = 0;
+    try {
+      var res = await user.getIdTokenResult();
+      authTimeMs = res && res.authTime ? Date.parse(res.authTime) : 0;
+    } catch (e) {}
+
+    if (lastEmergency) {
+      if (lastEmergency.freezeSuperAdmins === true) {
+        stopped = true;
+        onInvalidated('frozen');
+        return;
+      }
+      var invMs =
+        lastEmergency.sessionsInvalidatedAt &&
+        typeof lastEmergency.sessionsInvalidatedAt.toMillis === 'function'
+          ? lastEmergency.sessionsInvalidatedAt.toMillis()
+          : 0;
+      if (invMs && authTimeMs && authTimeMs < invMs) {
+        stopped = true;
+        onInvalidated('session_revoked');
+        return;
+      }
+    }
+
+    if (lastAdmin) {
+      if (lastAdmin.passwordWiped === true) {
+        stopped = true;
+        onInvalidated('password_wiped');
+        return;
+      }
+      var userInvMs =
+        lastAdmin.lastSessionRevokedAt &&
+        typeof lastAdmin.lastSessionRevokedAt.toMillis === 'function'
+          ? lastAdmin.lastSessionRevokedAt.toMillis()
+          : 0;
+      if (userInvMs && authTimeMs && authTimeMs < userInvMs) {
+        stopped = true;
+        onInvalidated('session_revoked');
+      }
+    }
+  }
+
+  var unsubEmergency = onSnapshot(
+    doc(db, 'system_meta', 'emergency_state'),
+    function (snap) {
+      lastEmergency = snap.exists() ? snap.data() : null;
+      evaluate();
+    },
+    function () {}
+  );
+
+  var unsubAdmin = onSnapshot(
+    doc(db, 'admins', uid),
+    function (snap) {
+      if (!snap.exists()) {
+        if (!stopped) {
+          stopped = true;
+          onInvalidated('revoked');
+        }
+        return;
+      }
+      lastAdmin = snap.data();
+      evaluate();
+    },
+    function () {}
+  );
+
+  return function () {
+    stopped = true;
+    unsubEmergency();
+    unsubAdmin();
+  };
 }
 
 export async function createStaffAccount(username, password, role) {
@@ -1088,6 +1327,10 @@ if (typeof window !== 'undefined') {
     resolveRootProfile: resolveRootProfile,
     loadEmergencyState: loadEmergencyState,
     saveEmergencyState: saveEmergencyState,
+    revokeAllStaffSessionsAndWipePasswords: revokeAllStaffSessionsAndWipePasswords,
+    revokeOrWipeSingleStaff: revokeOrWipeSingleStaff,
+    completeForcedPasswordChange: completeForcedPasswordChange,
+    subscribeStaffSessionWatch: subscribeStaffSessionWatch,
     createStaffAccount: createStaffAccount,
     changeMyPassword: changeMyPassword,
     listStaffMembers: listStaffMembers,

@@ -31,6 +31,12 @@
         return false;
       }
 
+      if (e.metaKey && e.altKey && (key === 'I' || key === 'J' || key === 'C' || key === 'U')) {
+        e.preventDefault();
+        e.stopPropagation();
+        return false;
+      }
+
       if (ctrlOrMeta && (key === 'U' || key === 'S')) {
         e.preventDefault();
         e.stopPropagation();
@@ -86,6 +92,11 @@
     var widthGap = window.outerWidth - window.innerWidth;
     var heightGap = window.outerHeight - window.innerHeight;
     var isDocked = widthGap > 210 || heightGap > 210;
+    if (isDocked) {
+      try {
+        console.clear();
+      } catch (e) {}
+    }
     var shield = ensureShieldOverlay();
     shield.style.display = isDocked ? 'flex' : 'none';
   }

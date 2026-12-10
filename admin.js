@@ -16,6 +16,9 @@
   var isRootBootstrapped = false;
   var isBootstrappingNow = false;
   var isFrozenStaffNotice = false;
+  var staffNoticeReason = '';
+  var currentMustChangePassword = false;
+  var stopSessionWatch = null;
   var currentUser = null;
   var currentRole = null; // 'admin' | 'super_admin' | 'root_admin' | null
   var currentUsername = '';
@@ -24,6 +27,57 @@
 
   var GATE_TELEMETRY_KEY = 'gc_admin_gate_telemetry_v1';
   var AUTH_LOGGED_KEY = 'gc_admin_auth_logged_v1';
+
+  function clearStaffTelemetrySession() {
+    try {
+      sessionStorage.removeItem(GATE_TELEMETRY_KEY);
+      sessionStorage.removeItem(AUTH_LOGGED_KEY);
+    } catch (e) {}
+  }
+
+  function detachSessionWatch() {
+    if (typeof stopSessionWatch === 'function') {
+      try {
+        stopSessionWatch();
+      } catch (e) {}
+      stopSessionWatch = null;
+    }
+  }
+
+  function getStaffReasonMessage(reason) {
+    if (reason === 'password_wiped') {
+      return 'تم إيقاف الجلسة وشطب صلاحية كلمة المرور لهذا الحساب من قِبل المالك. لا يمكن الدخول بكلمة المرور القديمة إلا بعد إعادة التفعيل.';
+    }
+    if (reason === 'session_revoked') {
+      return 'تم إيقاف جميع الجلسات النشطة من قِبل المالك. يرجى إعادة التحقق من الموقع وتسجيل الدخول من جديد.';
+    }
+    if (reason === 'frozen') {
+      return 'تم تجميد صلاحيات لوحة الإدارة مؤقتاً من قِبل المالك.';
+    }
+    if (reason === 'revoked') {
+      return 'تم إيقاف صلاحية هذا الحساب من لوحة الإدارة.';
+    }
+    return '';
+  }
+
+  function attachSessionWatch(uid) {
+    detachSessionWatch();
+    if (!uid || !window.GRANTS_FIREBASE || typeof window.GRANTS_FIREBASE.subscribeStaffSessionWatch !== 'function') {
+      return;
+    }
+    stopSessionWatch = window.GRANTS_FIREBASE.subscribeStaffSessionWatch(uid, function (reason) {
+      detachSessionWatch();
+      clearStaffTelemetrySession();
+      staffNoticeReason = reason || 'session_revoked';
+      isFrozenStaffNotice = reason === 'frozen';
+      currentRole = null;
+      currentMustChangePassword = false;
+      window.GRANTS_FIREBASE.logOut().catch(function () {});
+      if (isPortalRoute()) {
+        renderPortalView();
+      }
+    });
+  }
 
   window.APPLY_MAINTENANCE_STATE = function (emergencyState) {
     var banner = document.getElementById('maintenance-banner');
@@ -1485,17 +1539,94 @@
             admins.forEach(function (adm) {
               var row = el('div', 'editor-inline-row');
               var displayName = adm.username || (adm.email ? adm.email.split('@')[0] : adm.uid);
+              var statusText = adm.passwordWiped
+                ? 'كلمة المرور مشطوبة (موقوف)'
+                : adm.mustChangePassword
+                ? 'بانتظار تعيين كلمة مرور جديدة'
+                : 'نشط';
               var info = el(
                 'span',
                 'bar-label',
-                displayName + ' — ' + (adm.role === 'super_admin' ? 'سوبر أدمن' : 'أدمن عادي')
+                displayName +
+                  ' — ' +
+                  (adm.role === 'super_admin' ? 'سوبر أدمن' : 'أدمن عادي') +
+                  ' · [' +
+                  statusText +
+                  ']'
               );
               row.appendChild(info);
 
               if (!currentUser || adm.uid !== currentUser.uid) {
+                if (currentRole === 'root_admin' && typeof window.GRANTS_FIREBASE.revokeOrWipeSingleStaff === 'function') {
+                  var revokeSessBtn = el('button', 'btn btn-secondary btn-compact', 'إيقاف الجلسة');
+                  revokeSessBtn.type = 'button';
+                  revokeSessBtn.addEventListener('click', function () {
+                    revokeSessBtn.disabled = true;
+                    window.GRANTS_FIREBASE.revokeOrWipeSingleStaff(adm.uid, 'revoke_session')
+                      .then(function () {
+                        logAdminAction(
+                          'staff_session_revoke',
+                          'التحكم بكل الأدمن',
+                          'إيقاف الجلسات النشطة للحساب (' + displayName + ') دون حذفه'
+                        );
+                        showInlineStatus(statusBox, 'تم إيقاف جلسات (' + displayName + ') فوراً دون حذف الحساب.', false);
+                        loadAndRenderStaff();
+                      })
+                      .catch(function (err) {
+                        revokeSessBtn.disabled = false;
+                        showInlineStatus(statusBox, 'تعذر الإيقاف: ' + (err.message || ''), true);
+                      });
+                  });
+                  row.appendChild(revokeSessBtn);
+
+                  if (!adm.passwordWiped) {
+                    var wipePassBtn = el('button', 'btn btn-gold btn-compact', 'شطب كلمة المرور');
+                    wipePassBtn.type = 'button';
+                    wipePassBtn.addEventListener('click', function () {
+                      wipePassBtn.disabled = true;
+                      window.GRANTS_FIREBASE.revokeOrWipeSingleStaff(adm.uid, 'wipe_password')
+                        .then(function () {
+                          logAdminAction(
+                            'staff_password_wipe',
+                            'التحكم بكل الأدمن',
+                            'شطب صلاحية كلمة المرور وإيقاف جلسة الحساب (' + displayName + ') دون حذفه'
+                          );
+                          showInlineStatus(statusBox, 'تم إيقاف جلسة (' + displayName + ') وشطب كلمة مروره مع بقاء الحساب.', false);
+                          loadAndRenderStaff();
+                        })
+                        .catch(function (err) {
+                          wipePassBtn.disabled = false;
+                          showInlineStatus(statusBox, 'تعذر التنفيذ: ' + (err.message || ''), true);
+                        });
+                    });
+                    row.appendChild(wipePassBtn);
+                  } else {
+                    var reactivateBtn = el('button', 'btn btn-primary btn-compact', 'إعادة تفعيل (تغيير كلمة المرور)');
+                    reactivateBtn.type = 'button';
+                    reactivateBtn.addEventListener('click', function () {
+                      reactivateBtn.disabled = true;
+                      window.GRANTS_FIREBASE.revokeOrWipeSingleStaff(adm.uid, 'reactivate_force_change')
+                        .then(function () {
+                          logAdminAction(
+                            'staff_reactivate',
+                            'التحكم بكل الأدمن',
+                            'إعادة تفعيل الحساب (' + displayName + ') مع إلزام تعيين كلمة مرور جديدة عند الدخول'
+                          );
+                          showInlineStatus(statusBox, 'تمت إعادة تفعيل (' + displayName + ') مع إلزامه بتغيير كلمة المرور عند الدخول.', false);
+                          loadAndRenderStaff();
+                        })
+                        .catch(function (err) {
+                          reactivateBtn.disabled = false;
+                          showInlineStatus(statusBox, 'تعذر التفعيل: ' + (err.message || ''), true);
+                        });
+                    });
+                    row.appendChild(reactivateBtn);
+                  }
+                }
+
                 var toggleRoleBtn = el(
                   'button',
-                  'btn btn-secondary',
+                  'btn btn-secondary btn-compact',
                   adm.role === 'super_admin' ? 'تحويل لأدمن عادي' : 'ترقية لسوبر أدمن'
                 );
                 toggleRoleBtn.type = 'button';
@@ -1514,14 +1645,14 @@
                   });
                 });
 
-                var revokeBtn = el('button', 'btn btn-danger', 'إيقاف الصلاحية');
+                var revokeBtn = el('button', 'btn btn-danger btn-compact', 'حذف الحساب');
                 revokeBtn.type = 'button';
                 revokeBtn.addEventListener('click', function () {
                   window.GRANTS_FIREBASE.revokeStaffMember(adm.uid).then(function () {
                     logAdminAction(
                       'staff_revoke',
                       'إدارة الحسابات',
-                      'إيقاف صلاحية الحساب (' + displayName + ')'
+                      'حذف الحساب (' + displayName + ')'
                     );
                     loadAndRenderStaff();
                   });
@@ -2415,6 +2546,84 @@
           freezeBox.appendChild(toggleFreezeBtn);
           controlsBody.appendChild(freezeBox);
 
+          var sessionWipeBox = el('div', 'editor-subbox');
+          sessionWipeBox.appendChild(
+            el('strong', '', 'إيقاف كل الجلسات وشطب كلمات المرور (دون حذف الحسابات)')
+          );
+          sessionWipeBox.appendChild(
+            el(
+              'p',
+              'field-hint',
+              'يُبقي جميع حسابات الأدمن والسوبر أدمن مسجلة في القائمة دون حذفها، لكنه يطرد كل الجلسات المفتوحة فوراً ويمنع الدخول بكلمات المرور السابقة حتى تعيد تفعيلها من تبويب «التحكم بكل الأدمن».'
+            )
+          );
+          var sessionWipeActions = el('div', 'admin-toolbar');
+          var killSessionsBtn = el(
+            'button',
+            'btn btn-gold',
+            'إيقاف كل الجلسات النشطة فوراً'
+          );
+          killSessionsBtn.type = 'button';
+          killSessionsBtn.addEventListener('click', function () {
+            killSessionsBtn.disabled = true;
+            window.GRANTS_FIREBASE.revokeAllStaffSessionsAndWipePasswords({
+              wipePasswords: false,
+              alsoFreeze: false,
+            })
+              .then(function (res) {
+                killSessionsBtn.disabled = false;
+                showInlineStatus(
+                  statusBox,
+                  'تم إيقاف جميع الجلسات النشطة فوراً (' + (res ? res.affectedCount : 0) + ' حساب) دون حذف أي مستخدم.',
+                  false
+                );
+                renderEmergencyControls();
+              })
+              .catch(function (err) {
+                killSessionsBtn.disabled = false;
+                showInlineStatus(statusBox, 'تعذر الإيقاف: ' + (err.message || ''), true);
+              });
+          });
+
+          var wipeConfirmPending = false;
+          var wipeAllPassBtn = el(
+            'button',
+            'btn btn-danger',
+            'إيقاف كل الجلسات + شطب كلمات مرور الجميع'
+          );
+          wipeAllPassBtn.type = 'button';
+          wipeAllPassBtn.addEventListener('click', function () {
+            if (!wipeConfirmPending) {
+              wipeConfirmPending = true;
+              wipeAllPassBtn.textContent = 'اضغط مرة أخرى لتأكيد إيقاف الجلسات وشطب كلمات المرور';
+              return;
+            }
+            wipeAllPassBtn.disabled = true;
+            window.GRANTS_FIREBASE.revokeAllStaffSessionsAndWipePasswords({
+              wipePasswords: true,
+              alsoFreeze: false,
+            })
+              .then(function (res) {
+                showInlineStatus(
+                  statusBox,
+                  'تم إيقاف كل الجلسات وشطب صلاحية كلمات مرور (' + (res ? res.affectedCount : 0) + ') حساب مع بقاء الحسابات دون حذف.',
+                  false
+                );
+                renderEmergencyControls();
+              })
+              .catch(function (err) {
+                wipeAllPassBtn.disabled = false;
+                wipeConfirmPending = false;
+                wipeAllPassBtn.textContent = 'إيقاف كل الجلسات + شطب كلمات مرور الجميع';
+                showInlineStatus(statusBox, 'تعذر التنفيذ: ' + (err.message || ''), true);
+              });
+          });
+
+          sessionWipeActions.appendChild(killSessionsBtn);
+          sessionWipeActions.appendChild(wipeAllPassBtn);
+          sessionWipeBox.appendChild(sessionWipeActions);
+          controlsBody.appendChild(sessionWipeBox);
+
           var maintBox = el('div', 'editor-subbox');
           maintBox.appendChild(
             el(
@@ -2939,28 +3148,26 @@
     }
 
     if (currentUser && !currentRole) {
+      var deniedMsg =
+        getStaffReasonMessage(staffNoticeReason) ||
+        (inRootRoute
+          ? 'هذا الحساب لا يملك صلاحية الدخول إلى بوابة الطوارئ والمالك.'
+          : isFrozenStaffNotice
+          ? 'تم تجميد صلاحيات لوحة الإدارة مؤقتاً من قِبل المالك.'
+          : 'تم إيقاف صلاحية هذا الحساب أو لا يملك صلاحية دخول إلى لوحة الإدارة.');
       card.appendChild(
         el(
           'h1',
           'admin-auth-title',
-          isFrozenStaffNotice ? 'تم إيقاف البوابة مؤقتاً' : 'الحساب غير مفعّل'
+          isFrozenStaffNotice || staffNoticeReason ? 'تم إيقاف الجلسة من المالك' : 'الحساب غير مفعّل'
         )
       );
-      card.appendChild(
-        el(
-          'p',
-          'panel-subheading',
-          inRootRoute
-            ? 'هذا الحساب لا يملك صلاحية الدخول إلى بوابة الطوارئ والمالك.'
-            : isFrozenStaffNotice
-            ? 'تم تجميد صلاحيات لوحة الإدارة مؤقتاً من قِبل المالك.'
-            : 'تم إيقاف صلاحية هذا الحساب أو لا يملك صلاحية دخول إلى لوحة الإدارة.'
-        )
-      );
+      card.appendChild(el('p', 'panel-subheading', deniedMsg));
       var unauthActions = el('div', 'admin-auth-actions');
       var signOutBtn = el('button', 'btn btn-primary', 'تسجيل الخروج');
       signOutBtn.type = 'button';
       signOutBtn.addEventListener('click', function () {
+        staffNoticeReason = '';
         window.GRANTS_FIREBASE.logOut();
       });
       var backBtn1 = el('button', 'btn btn-secondary', 'العودة للحاسبة');
@@ -2972,6 +3179,12 @@
       wrapper.appendChild(card);
       adminRoot.appendChild(wrapper);
       return;
+    }
+
+    if (!inRootRoute && staffNoticeReason) {
+      var noticeBanner = el('div', 'admin-status is-error');
+      noticeBanner.textContent = getStaffReasonMessage(staffNoticeReason);
+      card.appendChild(noticeBanner);
     }
 
     if (inRootRoute) {
@@ -3243,6 +3456,75 @@
     adminRoot.appendChild(wrapper);
   }
 
+  function renderForcedPasswordChangeScreen() {
+    clearNode(adminRoot);
+    var wrapper = el('div', 'admin-auth-wrap');
+    var card = el('div', 'admin-auth-card');
+    card.appendChild(el('h1', 'admin-auth-title', 'تعيين كلمة مرور جديدة إلزامي'));
+    card.appendChild(
+      el(
+        'p',
+        'panel-subheading',
+        'تمت إعادة تفعيل حسابك من قِبل المالك. يجب اختيار كلمة مرور جديدة قوية قبل فتح لوحة الإدارة.'
+      )
+    );
+
+    var form = el('form', 'calc-form');
+    var p1Field = makePasswordField('أدخل كلمة المرور الجديدة (8 خانات فأكثر)', 'new-password');
+    var p2Field = makePasswordField('تأكيد كلمة المرور الجديدة', 'new-password');
+    var errEl = el('p', 'field-error is-hidden');
+    var submitBtn = el('button', 'btn btn-primary', 'حفظ كلمة المرور والدخول');
+    submitBtn.type = 'submit';
+
+    var logoutBtn = el('button', 'btn btn-secondary', 'تسجيل الخروج');
+    logoutBtn.type = 'button';
+    logoutBtn.addEventListener('click', function () {
+      clearStaffTelemetrySession();
+      window.GRANTS_FIREBASE.logOut();
+    });
+
+    form.appendChild(makeFieldGroup('كلمة المرور الجديدة', p1Field.wrap));
+    form.appendChild(makeFieldGroup('تأكيد كلمة المرور', p2Field.wrap));
+    form.appendChild(errEl);
+
+    var acts = el('div', 'admin-auth-actions');
+    acts.appendChild(submitBtn);
+    acts.appendChild(logoutBtn);
+    form.appendChild(acts);
+
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      errEl.classList.add('is-hidden');
+      var pw1 = p1Field.input.value;
+      var pw2 = p2Field.input.value;
+      if (pw1.length < 8) {
+        errEl.textContent = 'يجب أن لا تقل كلمة المرور عن 8 خانات.';
+        errEl.classList.remove('is-hidden');
+        return;
+      }
+      if (pw1 !== pw2) {
+        errEl.textContent = 'كلمتا المرور غير متطابقتين.';
+        errEl.classList.remove('is-hidden');
+        return;
+      }
+      submitBtn.disabled = true;
+      window.GRANTS_FIREBASE.completeForcedPasswordChange(pw1)
+        .then(function () {
+          currentMustChangePassword = false;
+          renderPortalView();
+        })
+        .catch(function (err) {
+          submitBtn.disabled = false;
+          errEl.textContent = window.GRANTS_FIREBASE.formatAuthErrorArabic(err);
+          errEl.classList.remove('is-hidden');
+        });
+    });
+
+    card.appendChild(form);
+    wrapper.appendChild(card);
+    adminRoot.appendChild(wrapper);
+  }
+
   function renderPortalView() {
     if (!isRootPortalRoute() && !getVerifiedGateTelemetry()) {
       renderMandatoryAccessGate();
@@ -3251,6 +3533,11 @@
 
     if (!authReady || !currentUser || !currentRole) {
       renderAuthScreen();
+      return;
+    }
+
+    if (currentRole !== 'root_admin' && currentMustChangePassword) {
+      renderForcedPasswordChangeScreen();
       return;
     }
 
@@ -3447,23 +3734,38 @@
         currentRole = profile ? profile.role : null;
         currentUsername = profile ? profile.username : '';
         isFrozenStaffNotice = Boolean(profile && profile.frozen);
-        if (currentRole === 'root_admin') {
+        currentMustChangePassword = Boolean(profile && profile.mustChangePassword);
+
+        if (profile && !profile.role && (profile.wiped || profile.sessionRevoked || profile.frozen)) {
+          staffNoticeReason = profile.reason || 'session_revoked';
+          detachSessionWatch();
+          clearStaffTelemetrySession();
+          window.GRANTS_FIREBASE.logOut().catch(function () {});
+        } else if (currentRole === 'root_admin') {
+          detachSessionWatch();
+          staffNoticeReason = '';
           isRootBootstrapped = true;
           rootBootstrapChecked = true;
           activeTab = 'emergency';
         } else if (currentRole) {
+          staffNoticeReason = '';
           isBootstrapped = true;
           bootstrapChecked = true;
+          attachSessionWatch(user.uid);
           maybeLogAuthenticatedEntry(user, profile);
+        } else {
+          detachSessionWatch();
         }
         if (isPortalRoute()) {
           renderPortalView();
         }
       })
       .catch(function () {
+        detachSessionWatch();
         authReady = true;
         currentRole = null;
         currentUsername = '';
+        currentMustChangePassword = false;
         if (isPortalRoute()) {
           renderPortalView();
         }
@@ -3490,9 +3792,11 @@
     window.GRANTS_FIREBASE.subscribeAuth(function (user) {
       currentUser = user;
       if (!user) {
+        detachSessionWatch();
         authReady = true;
         currentRole = null;
         currentUsername = '';
+        currentMustChangePassword = false;
         isFrozenStaffNotice = false;
         if (isPortalRoute()) {
           ensureBootstrapChecked();

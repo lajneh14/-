@@ -34,15 +34,40 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/root_admins/$(request.auth.uid));
     }
 
-    function isStaffPortalFrozen() {
-      return exists(/databases/$(database)/documents/system_meta/emergency_state)
-        && get(/databases/$(database)/documents/system_meta/emergency_state).data.freezeSuperAdmins == true;
+    function isEmergencySessionValid() {
+      return !exists(/databases/$(database)/documents/system_meta/emergency_state)
+        || (
+          get(/databases/$(database)/documents/system_meta/emergency_state).data.freezeSuperAdmins != true
+          && (
+            !('sessionsInvalidatedAt' in get(/databases/$(database)/documents/system_meta/emergency_state).data)
+            || !(get(/databases/$(database)/documents/system_meta/emergency_state).data.sessionsInvalidatedAt is timestamp)
+            || (
+              request.auth.token.auth_time is number
+              && (request.auth.token.auth_time * 1000) >= get(/databases/$(database)/documents/system_meta/emergency_state).data.sessionsInvalidatedAt.toMillis()
+            )
+          )
+        );
+    }
+
+    function isStaffRecordActive(adm) {
+      return adm.get('passwordWiped', false) != true
+        && (
+          !('lastSessionRevokedAt' in adm)
+          || !(adm.lastSessionRevokedAt is timestamp)
+          || (request.auth.token.auth_time is number && (request.auth.token.auth_time * 1000) >= adm.lastSessionRevokedAt.toMillis())
+        );
+    }
+
+    function isStaffFullyUnlocked(adm) {
+      return isStaffRecordActive(adm)
+        && adm.get('mustChangePassword', false) != true;
     }
 
     function isStaffAdminDoc() {
       return isAuthenticatedStaffAccount()
-        && !isStaffPortalFrozen()
-        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+        && isEmergencySessionValid()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        && isStaffFullyUnlocked(get(/databases/$(database)/documents/admins/$(request.auth.uid)).data);
     }
 
     function isSuperAdmin() {
@@ -197,7 +222,18 @@ service cloud.firestore {
 
     function isValidAdminUser(data) {
       return data.keys().hasAll(['uid', 'username', 'email', 'role', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'username', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid',
+          'username',
+          'email',
+          'role',
+          'createdAt',
+          'updatedAt',
+          'passwordWiped',
+          'mustChangePassword',
+          'passwordWipedAt',
+          'lastSessionRevokedAt'
+        ])
         && isValidId(data.uid)
         && data.username is string
         && data.username.size() >= 3
@@ -208,7 +244,11 @@ service cloud.firestore {
         && data.email.size() <= 200
         && data.role in ['admin', 'super_admin']
         && data.createdAt is timestamp
-        && data.updatedAt == request.time;
+        && data.updatedAt == request.time
+        && (!('passwordWiped' in data) || data.passwordWiped is bool)
+        && (!('mustChangePassword' in data) || data.mustChangePassword is bool)
+        && (!('passwordWipedAt' in data) || data.passwordWipedAt is timestamp)
+        && (!('lastSessionRevokedAt' in data) || data.lastSessionRevokedAt is timestamp);
     }
 
     function isValidRootAdminUser(data) {
@@ -244,11 +284,12 @@ service cloud.firestore {
 
     function isValidEmergencyState(data) {
       return data.keys().hasAll(['freezeSuperAdmins', 'siteMaintenanceMode', 'maintenanceMessage', 'updatedAt'])
-        && data.keys().hasOnly(['freezeSuperAdmins', 'siteMaintenanceMode', 'maintenanceMessage', 'updatedAt'])
+        && data.keys().hasOnly(['freezeSuperAdmins', 'siteMaintenanceMode', 'maintenanceMessage', 'sessionsInvalidatedAt', 'updatedAt'])
         && data.freezeSuperAdmins is bool
         && data.siteMaintenanceMode is bool
         && data.maintenanceMessage is string
         && data.maintenanceMessage.size() <= 400
+        && (!('sessionsInvalidatedAt' in data) || data.sessionsInvalidatedAt is timestamp)
         && data.updatedAt == request.time;
     }
 
@@ -508,13 +549,15 @@ service cloud.firestore {
     }
 
     match /admins/{uid} {
-      allow get: if isValidId(uid) && (isSuperAdmin() || (isAuthenticatedStaffAccount() && !isStaffPortalFrozen() && request.auth.uid == uid));
+      allow get: if isValidId(uid) && (isSuperAdmin() || (isAuthenticatedStaffAccount() && request.auth.uid == uid));
       allow list: if isSuperAdmin();
       allow create: if isAuthenticatedStaffAccount()
         && isValidId(uid)
         && isValidAdminUser(incoming())
         && incoming().uid == uid
         && incoming().createdAt == request.time
+        && incoming().get('passwordWiped', false) == false
+        && incoming().get('mustChangePassword', false) == false
         && (
           isSuperAdmin()
           || (
@@ -525,12 +568,36 @@ service cloud.firestore {
             && getAfter(/databases/$(database)/documents/system_meta/bootstrap).data.superAdminUid == request.auth.uid
           )
         );
-      allow update: if isSuperAdmin()
-        && isValidId(uid)
+      allow update: if isValidId(uid)
         && isValidAdminUser(incoming())
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt']);
+        && (
+          (
+            isRootAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'role',
+              'passwordWiped',
+              'mustChangePassword',
+              'passwordWipedAt',
+              'lastSessionRevokedAt',
+              'updatedAt'
+            ])
+          )
+          || (
+            isSuperAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])
+          )
+          || (
+            isAuthenticatedStaffAccount()
+            && request.auth.uid == uid
+            && isEmergencySessionValid()
+            && isStaffRecordActive(existing())
+            && existing().get('mustChangePassword', false) == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['mustChangePassword', 'updatedAt'])
+            && incoming().mustChangePassword == false
+          )
+        );
       allow delete: if isSuperAdmin() && isValidId(uid) && uid != request.auth.uid;
     }
 

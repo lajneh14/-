@@ -180,6 +180,22 @@
         "updatedAt": {
           "type": "string",
           "format": "date-time"
+        },
+        "passwordWiped": {
+          "type": "boolean",
+          "description": "True when root_admin wipes the user password credential without deleting the account"
+        },
+        "mustChangePassword": {
+          "type": "boolean",
+          "description": "True when the user must set a brand-new password before accessing portal data"
+        },
+        "passwordWipedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastSessionRevokedAt": {
+          "type": "string",
+          "format": "date-time"
         }
       },
       "required": ["uid", "username", "email", "role", "createdAt", "updatedAt"]
@@ -328,6 +344,7 @@
         "freezeSuperAdmins": { "type": "boolean" },
         "siteMaintenanceMode": { "type": "boolean" },
         "maintenanceMessage": { "type": "string", "maxLength": 400 },
+        "sessionsInvalidatedAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["freezeSuperAdmins", "siteMaintenanceMode", "maintenanceMessage", "updatedAt"]
