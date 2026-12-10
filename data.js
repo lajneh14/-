@@ -22,6 +22,9 @@ window.GRANTS_CALCULATOR_DATA = {
       'تنويه: تتوفر أكثر من فرع لكل من الجامعة الأردنية والجامعة الألمانية الأردنية، وسيظهر اختيار الفرع عند تحديدهما.',
     multiBranchSelectedNote:
       'تنويه: لهذه الجامعة أكثر من فرع، يرجى تحديد الفرع في السؤال التالي.',
+    socialLinksTitle: 'صفحاتنا الرسمية والتواصل',
+    socialLinksSubtitle: 'تابعوا أحدث الإعلانات والإرشادات الطلابية عبر صفحاتنا الرسمية.',
+    eligibilityTitle: 'شروط أهلية الطالب',
   },
 
   // قيمة الموقع الجغرافي للشهادة غير الأردنية (لم تُعتمد قاعدة نقاط موقع بعد)
@@ -919,4 +922,31 @@ window.GRANTS_CALCULATOR_DATA = {
     'تُراعى أحكام وتعليمات الطلبة الذين أجلوا الفصل الدراسي الأول عند تحديد شروط التقدم',
     'تخضع أهلية الطالب النهائية للتعليمات والقرارات الرسمية الصادرة عن الجهة المختصة',
   ],
+
+  // روابط الصفحات الرسمية (تُدار من لوحة السوبر أدمن والأدمن المخفي)
+  socialLinks: [],
+
+  // ترتيب وتخصيص عرض الموقع (يُدار من لوحة الأدمن المخفي)
+  layout: {
+    sectionOrder: ['disclaimer', 'calculator', 'social_links', 'eligibility'],
+    hiddenSections: [],
+    calculatorSideOrder: 'form_first',
+    questionOrder: [
+      'block-certificate-type',
+      'block-school-district',
+      'block-institution-type',
+      'block-institution',
+      'block-branch',
+      'block-student-status',
+      'block-major',
+      'block-gpa',
+      'block-siblings',
+      'block-aid',
+      'block-humanitarian',
+    ],
+    headerAlign: 'right',
+    containerWidth: 'standard',
+    showWatermark: true,
+    showFooterLogos: true,
+  },
 };

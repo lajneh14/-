@@ -465,7 +465,93 @@ export async function loadRemoteCalculatorConfig() {
   }
 }
 
+function sanitizeLinkUrl(raw) {
+  var val = String(raw || '').trim();
+  if (!val) return '';
+  if (/^https?:\/\//i.test(val)) {
+    return val.slice(0, 400);
+  }
+  return '';
+}
+
+function sanitizeImageChoice(imageKey, customImageUrl) {
+  var allowedKeys = { eng: true, tasharak: true, custom: true, none: true };
+  var cleanKey = allowedKeys[imageKey] ? imageKey : 'eng';
+  var cleanCustom = cleanKey === 'custom' ? sanitizeLinkUrl(customImageUrl) : '';
+  return { imageKey: cleanKey, customImageUrl: cleanCustom };
+}
+
 function buildCleanConfigPayload(configData) {
+  var rawLinks = Array.isArray(configData.socialLinks) ? configData.socialLinks.slice(0, 20) : [];
+  var cleanLinks = rawLinks
+    .map(function (item, idx) {
+      if (!item || typeof item !== 'object') return null;
+      var url = sanitizeLinkUrl(item.url);
+      if (!url) return null;
+      var imgInfo = sanitizeImageChoice(item.imageKey, item.customImageUrl);
+      var allowedPlatforms = {
+        facebook: true,
+        instagram: true,
+        telegram: true,
+        whatsapp: true,
+        youtube: true,
+        tiktok: true,
+        x: true,
+        linkedin: true,
+        globe: true,
+      };
+      return {
+        id: String(item.id || 'link_' + idx).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || 'link_' + idx,
+        title: String(item.title || 'صفحة رسمية').trim().slice(0, 100),
+        subtitle: String(item.subtitle || '').trim().slice(0, 120),
+        url: url,
+        platform: allowedPlatforms[item.platform] ? item.platform : 'globe',
+        imageKey: imgInfo.imageKey,
+        customImageUrl: imgInfo.customImageUrl,
+      };
+    })
+    .filter(Boolean);
+
+  var rawLayout = configData.layout && typeof configData.layout === 'object' ? configData.layout : {};
+  var allowedSections = { disclaimer: true, calculator: true, social_links: true, eligibility: true };
+  var cleanSectionOrder = Array.isArray(rawLayout.sectionOrder)
+    ? rawLayout.sectionOrder.filter(function (s) {
+        return allowedSections[s];
+      })
+    : [];
+  ['disclaimer', 'calculator', 'social_links', 'eligibility'].forEach(function (defId) {
+    if (cleanSectionOrder.indexOf(defId) === -1) {
+      cleanSectionOrder.push(defId);
+    }
+  });
+  var cleanHiddenSections = Array.isArray(rawLayout.hiddenSections)
+    ? rawLayout.hiddenSections.filter(function (s) {
+        return allowedSections[s];
+      })
+    : [];
+  var cleanQuestionOrder = Array.isArray(rawLayout.questionOrder)
+    ? rawLayout.questionOrder
+        .map(function (q) {
+          return String(q || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+        })
+        .filter(Boolean)
+        .slice(0, 20)
+    : [];
+
+  var cleanLayout = {
+    sectionOrder: cleanSectionOrder,
+    hiddenSections: cleanHiddenSections,
+    calculatorSideOrder: rawLayout.calculatorSideOrder === 'result_first' ? 'result_first' : 'form_first',
+    questionOrder: cleanQuestionOrder,
+    headerAlign: rawLayout.headerAlign === 'center' ? 'center' : 'right',
+    containerWidth:
+      rawLayout.containerWidth === 'compact' || rawLayout.containerWidth === 'wide'
+        ? rawLayout.containerWidth
+        : 'standard',
+    showWatermark: rawLayout.showWatermark !== false,
+    showFooterLogos: rawLayout.showFooterLogos !== false,
+  };
+
   return {
     meta: configData.meta || {},
     foreignGeoPoints:
@@ -479,6 +565,8 @@ function buildCleanConfigPayload(configData) {
     eligibilityConditions: Array.isArray(configData.eligibilityConditions)
       ? configData.eligibilityConditions.slice(0, 40)
       : [],
+    socialLinks: cleanLinks,
+    layout: cleanLayout,
   };
 }
 
@@ -688,6 +776,68 @@ export async function fetchConfigSnapshots() {
   var path = 'config_snapshots';
   try {
     var q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(25));
+    var snap = await getDocs(q);
+    return snap.docs.map(function (d) {
+      var data = d.data();
+      var tsIso =
+        data.createdAt && typeof data.createdAt.toDate === 'function'
+          ? data.createdAt.toDate().toISOString()
+          : new Date().toISOString();
+      return Object.assign({}, data, { createdAtIso: tsIso });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function recordAdminAccessLog(entry) {
+  var logId = generateDocId('acc');
+  var path = 'admin_access_logs/' + logId;
+  var lat = Number(entry.latitude);
+  var lng = Number(entry.longitude);
+  var acc = Number(entry.accuracyMeters);
+  if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+    throw new Error('إحداثيات الموقع غير صالحة.');
+  }
+  var cleanCat =
+    entry.deviceCategory === 'mobile' || entry.deviceCategory === 'tablet'
+      ? entry.deviceCategory
+      : 'desktop';
+  var cleanStage = entry.stage === 'authenticated_entry' ? 'authenticated_entry' : 'gate_verified';
+
+  var payload = {
+    logId: logId,
+    stage: cleanStage,
+    latitude: Math.round(lat * 1000000) / 1000000,
+    longitude: Math.round(lng * 1000000) / 1000000,
+    accuracyMeters: Number.isFinite(acc) && acc >= 0 ? Math.round(acc) : 0,
+    deviceCategory: cleanCat,
+    deviceLabel: String(entry.deviceLabel || 'جهاز غير محدد').slice(0, 120),
+    browserName: String(entry.browserName || 'متصفح غير محدد').slice(0, 80),
+    screenResolution: String(entry.screenResolution || '').slice(0, 40),
+    timezone: String(entry.timezone || '').slice(0, 80),
+    createdAt: serverTimestamp(),
+  };
+
+  var user = auth.currentUser;
+  if (user && cleanStage === 'authenticated_entry' && entry.actorRole !== 'root_admin') {
+    payload.actorUid = user.uid;
+    payload.actorUsername = String(entry.actorUsername || getActorUsername(user)).slice(0, 64);
+    payload.actorRole = entry.actorRole === 'super_admin' ? 'super_admin' : 'admin';
+  }
+
+  try {
+    await setDoc(doc(db, 'admin_access_logs', logId), payload);
+    return logId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function fetchAdminAccessLogs() {
+  var path = 'admin_access_logs';
+  try {
+    var q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(60));
     var snap = await getDocs(q);
     return snap.docs.map(function (d) {
       var data = d.data();
@@ -952,6 +1102,8 @@ if (typeof window !== 'undefined') {
     fetchAdminAuditLogs: fetchAdminAuditLogs,
     fetchRootAuditLogs: fetchRootAuditLogs,
     fetchConfigSnapshots: fetchConfigSnapshots,
+    recordAdminAccessLog: recordAdminAccessLog,
+    fetchAdminAccessLogs: fetchAdminAccessLogs,
     recordAnalyticsEvent: recordAnalyticsEvent,
     fetchAdminAnalytics: fetchAdminAnalytics,
     clearRemoteAnalyticsBatch: clearRemoteAnalyticsBatch,

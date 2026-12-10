@@ -75,7 +75,9 @@ service cloud.firestore {
           'regions',
           'institutions',
           'scoring',
-          'eligibilityConditions'
+          'eligibilityConditions',
+          'socialLinks',
+          'layout'
         ])
         && data.meta is map
         && (!('foreignGeoPoints' in data) || data.foreignGeoPoints == null || data.foreignGeoPoints is number)
@@ -92,7 +94,9 @@ service cloud.firestore {
         && data.scoring is map
         && data.eligibilityConditions is list
         && data.eligibilityConditions.size() <= 40
-        && (data.eligibilityConditions.size() == 0 || data.eligibilityConditions[0] is string);
+        && (data.eligibilityConditions.size() == 0 || data.eligibilityConditions[0] is string)
+        && (!('socialLinks' in data) || (data.socialLinks is list && data.socialLinks.size() <= 20 && (data.socialLinks.size() == 0 || data.socialLinks[0] is map)))
+        && (!('layout' in data) || data.layout is map);
     }
 
     function isValidCalculatorConfig(data) {
@@ -114,6 +118,8 @@ service cloud.firestore {
           'institutions',
           'scoring',
           'eligibilityConditions',
+          'socialLinks',
+          'layout',
           'updatedByUid',
           'updatedAt'
         ])
@@ -133,6 +139,8 @@ service cloud.firestore {
         && data.eligibilityConditions is list
         && data.eligibilityConditions.size() <= 40
         && (data.eligibilityConditions.size() == 0 || data.eligibilityConditions[0] is string)
+        && (!('socialLinks' in data) || (data.socialLinks is list && data.socialLinks.size() <= 20 && (data.socialLinks.size() == 0 || data.socialLinks[0] is map)))
+        && (!('layout' in data) || data.layout is map)
         && isValidId(data.updatedByUid)
         && data.updatedByUid == request.auth.uid
         && data.updatedAt == request.time;
@@ -291,6 +299,64 @@ service cloud.firestore {
         && data.createdAt == request.time;
     }
 
+    function isValidAdminAccessLog(data, docId) {
+      return data.keys().hasAll([
+          'logId',
+          'stage',
+          'latitude',
+          'longitude',
+          'accuracyMeters',
+          'deviceCategory',
+          'deviceLabel',
+          'browserName',
+          'screenResolution',
+          'timezone',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'logId',
+          'stage',
+          'latitude',
+          'longitude',
+          'accuracyMeters',
+          'deviceCategory',
+          'deviceLabel',
+          'browserName',
+          'screenResolution',
+          'timezone',
+          'actorUid',
+          'actorUsername',
+          'actorRole',
+          'createdAt'
+        ])
+        && isValidId(data.logId)
+        && data.logId == docId
+        && data.stage in ['gate_verified', 'authenticated_entry']
+        && data.latitude is number
+        && data.latitude >= -90
+        && data.latitude <= 90
+        && data.longitude is number
+        && data.longitude >= -180
+        && data.longitude <= 180
+        && data.accuracyMeters is number
+        && data.accuracyMeters >= 0
+        && data.deviceCategory in ['mobile', 'tablet', 'desktop']
+        && data.deviceLabel is string
+        && data.deviceLabel.size() >= 1
+        && data.deviceLabel.size() <= 120
+        && data.browserName is string
+        && data.browserName.size() >= 1
+        && data.browserName.size() <= 80
+        && data.screenResolution is string
+        && data.screenResolution.size() <= 40
+        && data.timezone is string
+        && data.timezone.size() <= 80
+        && (!('actorUid' in data) || (isAuthenticatedStaffAccount() && isValidId(data.actorUid) && data.actorUid == request.auth.uid))
+        && (!('actorUsername' in data) || (data.actorUsername is string && data.actorUsername.size() >= 3 && data.actorUsername.size() <= 64))
+        && (!('actorRole' in data) || data.actorRole in ['admin', 'super_admin'])
+        && data.createdAt == request.time;
+    }
+
     function isValidRootAuditLog(data, docId) {
       return data.keys().hasAll(['logId', 'actorUid', 'section', 'summary', 'createdAt'])
         && data.keys().hasOnly(['logId', 'actorUid', 'section', 'summary', 'createdAt'])
@@ -424,9 +490,12 @@ service cloud.firestore {
           'institutions',
           'scoring',
           'eligibilityConditions',
+          'socialLinks',
+          'layout',
           'updatedByUid',
           'updatedAt'
-        ]);
+        ])
+        && (!('layout' in incoming().diff(existing()).affectedKeys()) || isRootAdmin());
       allow delete: if false;
     }
 
@@ -469,6 +538,13 @@ service cloud.firestore {
       allow get: if isSuperAdmin() && isValidId(logId);
       allow list: if isSuperAdmin();
       allow create: if isSuperAdmin() && isValidId(logId) && isValidAuditLog(incoming(), logId);
+      allow update, delete: if false;
+    }
+
+    match /admin_access_logs/{logId} {
+      allow get: if isSuperAdmin() && isValidId(logId);
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(logId) && isValidAdminAccessLog(incoming(), logId);
       allow update, delete: if false;
     }
 

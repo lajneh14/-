@@ -34,6 +34,14 @@
           "type": "array",
           "description": "List of student eligibility conditions"
         },
+        "socialLinks": {
+          "type": "array",
+          "description": "Official social and page links with committee image and platform icon"
+        },
+        "layout": {
+          "type": "object",
+          "description": "Root-admin controlled page section order, visibility, column balance, and question ordering"
+        },
         "updatedByUid": {
           "type": "string",
           "maxLength": 128,
@@ -336,6 +344,40 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["logId", "actorUid", "section", "summary", "createdAt"]
+    },
+    "AdminAccessLog": {
+      "title": "AdminAccessLog",
+      "description": "Mandatory geolocation and device telemetry recorded when accessing the admin portal.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "stage": { "type": "string", "enum": ["gate_verified", "authenticated_entry"] },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "accuracyMeters": { "type": "number" },
+        "deviceCategory": { "type": "string", "enum": ["mobile", "tablet", "desktop"] },
+        "deviceLabel": { "type": "string", "maxLength": 120 },
+        "browserName": { "type": "string", "maxLength": 80 },
+        "screenResolution": { "type": "string", "maxLength": 40 },
+        "timezone": { "type": "string", "maxLength": 80 },
+        "actorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUsername": { "type": "string", "minLength": 3, "maxLength": 64 },
+        "actorRole": { "type": "string", "enum": ["admin", "super_admin"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "logId",
+        "stage",
+        "latitude",
+        "longitude",
+        "accuracyMeters",
+        "deviceCategory",
+        "deviceLabel",
+        "browserName",
+        "screenResolution",
+        "timezone",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -366,6 +408,10 @@
     "/admin_audit_logs/{logId}": {
       "schema": { "$ref": "#/entities/AdminAuditLog" },
       "description": "Immutable log of Super Admin edits, restorations, and account management actions."
+    },
+    "/admin_access_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminAccessLog" },
+      "description": "Immutable geolocation and device telemetry log for admin portal entries."
     },
     "/config_snapshots/{snapshotId}": {
       "schema": { "$ref": "#/entities/ConfigSnapshot" },

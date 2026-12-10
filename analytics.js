@@ -25,6 +25,10 @@
       if (Array.isArray(parsed.institutions)) base.institutions = parsed.institutions;
       if (parsed.scoring) base.scoring = parsed.scoring;
       if (Array.isArray(parsed.eligibilityConditions)) base.eligibilityConditions = parsed.eligibilityConditions;
+      if (Array.isArray(parsed.socialLinks)) base.socialLinks = parsed.socialLinks;
+      if (parsed.layout && typeof parsed.layout === 'object') {
+        base.layout = Object.assign({}, base.layout || {}, parsed.layout);
+      }
     }
     window.GRANTS_CALCULATOR_DATA = base;
   }
@@ -74,7 +78,12 @@
 
   async function saveConfigOverrides(newData, auditMeta) {
     var previousConfig = deepClone(window.GRANTS_CALCULATOR_DATA);
-    applyConfigObject(newData);
+    var isRootActor = Boolean(auditMeta && auditMeta.isRootActor);
+    var safeData = deepClone(newData);
+    if (!isRootActor && previousConfig && previousConfig.layout) {
+      safeData.layout = deepClone(previousConfig.layout);
+    }
+    applyConfigObject(safeData);
     try {
       localStorage.setItem(OVERRIDES_KEY, JSON.stringify(window.GRANTS_CALCULATOR_DATA));
     } catch (e) {}
@@ -86,7 +95,7 @@
           actionType: (auditMeta && auditMeta.actionType) || 'config_update',
           section: (auditMeta && auditMeta.section) || 'إعدادات الحاسبة',
           summary: (auditMeta && auditMeta.summary) || 'تعديل إعدادات الحاسبة',
-          isRootActor: Boolean(auditMeta && auditMeta.isRootActor),
+          isRootActor: isRootActor,
         });
       } else {
         await window.GRANTS_FIREBASE.saveRemoteCalculatorConfig(window.GRANTS_CALCULATOR_DATA);
@@ -96,10 +105,17 @@
 
   async function clearConfigOverrides(auditMeta) {
     var previousConfig = deepClone(window.GRANTS_CALCULATOR_DATA);
+    var isRootActor = Boolean(auditMeta && auditMeta.isRootActor);
     try {
       localStorage.removeItem(OVERRIDES_KEY);
     } catch (e) {}
     applyConfigObject(null);
+    if (!isRootActor && previousConfig && previousConfig.layout) {
+      window.GRANTS_CALCULATOR_DATA.layout = deepClone(previousConfig.layout);
+      try {
+        localStorage.setItem(OVERRIDES_KEY, JSON.stringify(window.GRANTS_CALCULATOR_DATA));
+      } catch (e) {}
+    }
     if (window.GRANTS_FIREBASE) {
       if (typeof window.GRANTS_FIREBASE.saveConfigWithSnapshotAndAudit === 'function') {
         await window.GRANTS_FIREBASE.saveConfigWithSnapshotAndAudit({
@@ -108,7 +124,7 @@
           actionType: 'config_reset_defaults',
           section: (auditMeta && auditMeta.section) || 'النسخ الاحتياطي',
           summary: (auditMeta && auditMeta.summary) || 'استعادة الإعدادات الافتراضية للحاسبة',
-          isRootActor: Boolean(auditMeta && auditMeta.isRootActor),
+          isRootActor: isRootActor,
         });
       } else {
         await window.GRANTS_FIREBASE.saveRemoteCalculatorConfig(window.GRANTS_CALCULATOR_DATA);

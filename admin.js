@@ -22,11 +22,15 @@
   var activeTab = 'analytics';
   var selectedInstIndex = 0;
 
+  var GATE_TELEMETRY_KEY = 'gc_admin_gate_telemetry_v1';
+  var AUTH_LOGGED_KEY = 'gc_admin_auth_logged_v1';
+
   window.APPLY_MAINTENANCE_STATE = function (emergencyState) {
     var banner = document.getElementById('maintenance-banner');
     var bannerText = document.getElementById('maintenance-banner-text');
     var calcWrap = document.getElementById('calculator-layout-wrap');
     var eligWrap = document.getElementById('eligibility-section-wrap');
+    var socialWrap = document.getElementById('social-links-section');
     if (!banner || !calcWrap || !eligWrap) return;
 
     if (emergencyState && emergencyState.siteMaintenanceMode) {
@@ -38,12 +42,103 @@
       banner.classList.remove('is-hidden');
       calcWrap.classList.add('is-hidden');
       eligWrap.classList.add('is-hidden');
+      if (socialWrap) socialWrap.classList.add('is-hidden');
     } else {
       banner.classList.add('is-hidden');
-      calcWrap.classList.remove('is-hidden');
-      eligWrap.classList.remove('is-hidden');
+      if (typeof window.REBUILD_CALCULATOR_UI === 'function') {
+        window.REBUILD_CALCULATOR_UI();
+      } else {
+        calcWrap.classList.remove('is-hidden');
+        eligWrap.classList.remove('is-hidden');
+      }
     }
   };
+
+  function collectDeviceDetails() {
+    var ua = navigator.userAgent || '';
+    var w = window.innerWidth || 0;
+    var deviceCategory = 'desktop';
+    if (/iPad|Tablet|PlayBook|Silk/i.test(ua) || (w >= 600 && w <= 1024 && /Android/i.test(ua))) {
+      deviceCategory = 'tablet';
+    } else if (/Mobi|Android|iPhone|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua) || w < 640) {
+      deviceCategory = 'mobile';
+    }
+
+    var osLabel = 'كمبيوتر';
+    if (/iPhone/i.test(ua)) osLabel = 'هاتف آيفون (iOS)';
+    else if (/iPad/i.test(ua)) osLabel = 'جهاز آيباد (iPadOS)';
+    else if (/Android/i.test(ua)) osLabel = deviceCategory === 'tablet' ? 'جهاز لوحي أندرويد' : 'هاتف أندرويد';
+    else if (/Windows/i.test(ua)) osLabel = 'كمبيوتر ويندوز';
+    else if (/Macintosh|Mac OS/i.test(ua)) osLabel = 'كمبيوتر ماك';
+    else if (/Linux/i.test(ua)) osLabel = 'جهاز لينكس';
+
+    var browserName = 'متصفح غير محدد';
+    if (/Edg\//i.test(ua)) browserName = 'Microsoft Edge';
+    else if (/SamsungBrowser/i.test(ua)) browserName = 'Samsung Internet';
+    else if (/OPR\//i.test(ua) || /Opera/i.test(ua)) browserName = 'Opera';
+    else if (/Firefox/i.test(ua)) browserName = 'Firefox';
+    else if (/Chrome/i.test(ua) && !/Edg/i.test(ua)) browserName = 'Google Chrome';
+    else if (/Safari/i.test(ua)) browserName = 'Safari';
+
+    var sw = window.screen && window.screen.width ? window.screen.width : 0;
+    var sh = window.screen && window.screen.height ? window.screen.height : 0;
+    var tz = '';
+    try {
+      tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    } catch (e) {}
+
+    return {
+      deviceCategory: deviceCategory,
+      deviceLabel: osLabel,
+      browserName: browserName,
+      screenResolution: (sw && sh ? sw + '×' + sh : '') + ' (' + w + 'px)',
+      timezone: tz || 'غير محدد',
+    };
+  }
+
+  function getVerifiedGateTelemetry() {
+    try {
+      var raw = sessionStorage.getItem(GATE_TELEMETRY_KEY);
+      if (!raw) return null;
+      var parsed = JSON.parse(raw);
+      if (
+        parsed &&
+        typeof parsed.latitude === 'number' &&
+        typeof parsed.longitude === 'number' &&
+        Number.isFinite(parsed.latitude) &&
+        Number.isFinite(parsed.longitude)
+      ) {
+        return parsed;
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function saveVerifiedGateTelemetry(data) {
+    try {
+      sessionStorage.setItem(GATE_TELEMETRY_KEY, JSON.stringify(data));
+    } catch (e) {}
+  }
+
+  function maybeLogAuthenticatedEntry(user, profile) {
+    if (!user || !profile || profile.role === 'root_admin') return;
+    if (!window.GRANTS_FIREBASE || typeof window.GRANTS_FIREBASE.recordAdminAccessLog !== 'function') return;
+    var telemetry = getVerifiedGateTelemetry();
+    if (!telemetry) return;
+    try {
+      var loggedKey = sessionStorage.getItem(AUTH_LOGGED_KEY);
+      if (loggedKey === user.uid) return;
+      sessionStorage.setItem(AUTH_LOGGED_KEY, user.uid);
+    } catch (e) {}
+
+    window.GRANTS_FIREBASE.recordAdminAccessLog(
+      Object.assign({}, telemetry, {
+        stage: 'authenticated_entry',
+        actorUsername: profile.username,
+        actorRole: profile.role,
+      })
+    ).catch(function () {});
+  }
 
   function el(tag, className, text) {
     var node = document.createElement(tag);
@@ -1639,6 +1734,604 @@
     return card;
   }
 
+  function buildSocialLinksEditorTab() {
+    var card = el('div', 'admin-card');
+    card.appendChild(el('h3', 'admin-card-title', 'إدارة روابط صفحاتنا الرسمية'));
+    card.appendChild(
+      el(
+        'p',
+        'field-hint',
+        'أضف روابط صفحات لجنة كلية الهندسة والتجمع الشبابي تشارك، واختر الصورة والأيقونة المناسبة بجانب كل رابط ليظهر للطلبة بشكل متوازن على الهاتف واللابتوب.'
+      )
+    );
+    var statusBox = el('div', 'admin-status is-hidden');
+
+    var data = cloneCurrentData();
+    var titleIn = el('input', 'field-control');
+    titleIn.type = 'text';
+    titleIn.value = data.meta.socialLinksTitle || 'صفحاتنا الرسمية والتواصل';
+
+    var subIn = el('input', 'field-control');
+    subIn.type = 'text';
+    subIn.value =
+      data.meta.socialLinksSubtitle || 'تابعوا أحدث الإعلانات والإرشادات الطلابية عبر صفحاتنا الرسمية.';
+
+    var headerGrid = el('div', 'editor-grid');
+    headerGrid.appendChild(makeFieldGroup('عنوان قسم الصفحات', titleIn));
+    headerGrid.appendChild(makeFieldGroup('الوصف الفرعي للقسم', subIn));
+    card.appendChild(headerGrid);
+
+    var links = Array.isArray(data.socialLinks)
+      ? data.socialLinks.map(function (item) {
+          return Object.assign({}, item);
+        })
+      : [];
+
+    var platformOptions = [
+      { value: 'facebook', label: 'فيسبوك (Facebook)' },
+      { value: 'instagram', label: 'إنستغرام (Instagram)' },
+      { value: 'telegram', label: 'تيليجرام (Telegram)' },
+      { value: 'whatsapp', label: 'واتساب (WhatsApp)' },
+      { value: 'youtube', label: 'يوتيوب (YouTube)' },
+      { value: 'tiktok', label: 'تيك توك (TikTok)' },
+      { value: 'x', label: 'منصة إكس (X)' },
+      { value: 'linkedin', label: 'لينكدإن (LinkedIn)' },
+      { value: 'globe', label: 'موقع إلكتروني / رابط عام' },
+    ];
+
+    var imageOptions = [
+      { value: 'eng', label: 'شعار لجنة كلية الهندسة' },
+      { value: 'tasharak', label: 'شعار التجمع الشبابي تشارك' },
+      { value: 'custom', label: 'رابط صورة مخصص (https://)' },
+      { value: 'none', label: 'أيقونة فقط بدون صورة' },
+    ];
+
+    var listWrap = el('div', 'editor-list');
+
+    function renderLinksEditor() {
+      clearNode(listWrap);
+      if (!links.length) {
+        listWrap.appendChild(
+          el(
+            'p',
+            'field-hint',
+            'لا توجد روابط مضافة حالياً. اضغط «+ إضافة رابط صفحة» لإضافة أول صفحة.'
+          )
+        );
+        return;
+      }
+
+      links.forEach(function (item, idx) {
+        var box = el('div', 'editor-subbox');
+
+        var topRow = el('div', 'layout-order-row');
+        var info = el('div', 'layout-order-info');
+        info.appendChild(el('span', 'layout-order-num tabular-nums', String(idx + 1)));
+        info.appendChild(el('strong', '', item.title || 'صفحة جديدة #' + (idx + 1)));
+
+        var moveControls = el('div', 'layout-order-controls');
+        var upBtn = el('button', 'btn btn-secondary btn-compact', '↑');
+        upBtn.type = 'button';
+        upBtn.disabled = idx === 0;
+        upBtn.setAttribute('aria-label', 'تحريك للأعلى');
+        upBtn.addEventListener('click', function () {
+          if (idx === 0) return;
+          var tmp = links[idx - 1];
+          links[idx - 1] = links[idx];
+          links[idx] = tmp;
+          renderLinksEditor();
+        });
+
+        var downBtn = el('button', 'btn btn-secondary btn-compact', '↓');
+        downBtn.type = 'button';
+        downBtn.disabled = idx === links.length - 1;
+        downBtn.setAttribute('aria-label', 'تحريك للأسفل');
+        downBtn.addEventListener('click', function () {
+          if (idx === links.length - 1) return;
+          var tmp = links[idx + 1];
+          links[idx + 1] = links[idx];
+          links[idx] = tmp;
+          renderLinksEditor();
+        });
+
+        var delBtn = el('button', 'btn btn-danger btn-compact', 'حذف');
+        delBtn.type = 'button';
+        delBtn.addEventListener('click', function () {
+          links.splice(idx, 1);
+          renderLinksEditor();
+        });
+
+        moveControls.appendChild(upBtn);
+        moveControls.appendChild(downBtn);
+        moveControls.appendChild(delBtn);
+        topRow.appendChild(info);
+        topRow.appendChild(moveControls);
+        box.appendChild(topRow);
+
+        var grid = el('div', 'editor-grid');
+        var nameIn = el('input', 'field-control');
+        nameIn.type = 'text';
+        nameIn.placeholder = 'مثال: صفحة لجنة كلية الهندسة - فيسبوك';
+        nameIn.value = item.title || '';
+        nameIn.addEventListener('input', function () {
+          links[idx].title = nameIn.value;
+          info.lastChild.textContent = nameIn.value || 'صفحة جديدة #' + (idx + 1);
+        });
+
+        var subNameIn = el('input', 'field-control');
+        subNameIn.type = 'text';
+        subNameIn.placeholder = 'مثال: لجنة كلية الهندسة (اختياري)';
+        subNameIn.value = item.subtitle || '';
+        subNameIn.addEventListener('input', function () {
+          links[idx].subtitle = subNameIn.value;
+        });
+
+        var urlIn = el('input', 'field-control');
+        urlIn.type = 'url';
+        urlIn.dir = 'ltr';
+        urlIn.placeholder = 'https://...';
+        urlIn.value = item.url || '';
+        urlIn.addEventListener('input', function () {
+          links[idx].url = urlIn.value;
+        });
+
+        var platSelect = el('select', 'field-control');
+        platformOptions.forEach(function (po) {
+          var op = document.createElement('option');
+          op.value = po.value;
+          op.textContent = po.label;
+          platSelect.appendChild(op);
+        });
+        platSelect.value = item.platform || 'facebook';
+        platSelect.addEventListener('change', function () {
+          links[idx].platform = platSelect.value;
+        });
+
+        var imgSelect = el('select', 'field-control');
+        imageOptions.forEach(function (io) {
+          var op = document.createElement('option');
+          op.value = io.value;
+          op.textContent = io.label;
+          imgSelect.appendChild(op);
+        });
+        imgSelect.value = item.imageKey || 'eng';
+
+        var customImgGroup = makeFieldGroup('رابط الصورة المخصص', el('input', 'field-control'));
+        var customImgIn = customImgGroup.querySelector('input');
+        customImgIn.type = 'url';
+        customImgIn.dir = 'ltr';
+        customImgIn.placeholder = 'https://...';
+        customImgIn.value = item.customImageUrl || '';
+        customImgIn.addEventListener('input', function () {
+          links[idx].customImageUrl = customImgIn.value;
+        });
+        if (imgSelect.value !== 'custom') {
+          customImgGroup.classList.add('is-hidden');
+        }
+
+        imgSelect.addEventListener('change', function () {
+          links[idx].imageKey = imgSelect.value;
+          customImgGroup.classList.toggle('is-hidden', imgSelect.value !== 'custom');
+        });
+
+        grid.appendChild(makeFieldGroup('اسم الصفحة المعروض', nameIn));
+        grid.appendChild(makeFieldGroup('وصف فرعي اختياري', subNameIn));
+        grid.appendChild(makeFieldGroup('رابط الصفحة', urlIn));
+        grid.appendChild(makeFieldGroup('الأيقونة بجانب الصورة', platSelect));
+        grid.appendChild(makeFieldGroup('الصورة بجانب الأيقونة', imgSelect));
+        grid.appendChild(customImgGroup);
+        box.appendChild(grid);
+
+        listWrap.appendChild(box);
+      });
+    }
+
+    renderLinksEditor();
+    card.appendChild(listWrap);
+
+    var actions = el('div', 'admin-toolbar');
+    var addBtn = el('button', 'btn btn-secondary', '+ إضافة رابط صفحة');
+    addBtn.type = 'button';
+    addBtn.addEventListener('click', function () {
+      if (links.length >= 20) {
+        showInlineStatus(statusBox, 'الحد الأقصى هو 20 رابطاً.', true);
+        return;
+      }
+      links.push({
+        id: 'link_' + Date.now().toString(36),
+        title: '',
+        subtitle: '',
+        url: '',
+        platform: 'facebook',
+        imageKey: 'eng',
+        customImageUrl: '',
+      });
+      renderLinksEditor();
+    });
+
+    var saveBtn = el('button', 'btn btn-primary', 'حفظ روابط الصفحات وتعميمها');
+    saveBtn.type = 'button';
+    saveBtn.addEventListener('click', function () {
+      var cleanList = [];
+      for (var i = 0; i < links.length; i++) {
+        var row = links[i];
+        var title = String(row.title || '').trim();
+        var url = String(row.url || '').trim();
+        if (!title || !/^https?:\/\//i.test(url)) {
+          showInlineStatus(
+            statusBox,
+            'تأكد في الرابط رقم (' + (i + 1) + ') من إدخال اسم الصفحة ورابط صحيح يبدأ بـ https:// أو http://.',
+            true
+          );
+          return;
+        }
+        if (row.imageKey === 'custom' && row.customImageUrl && !/^https?:\/\//i.test(row.customImageUrl.trim())) {
+          showInlineStatus(
+            statusBox,
+            'رابط الصورة المخصص في العنصر (' + (i + 1) + ') يجب أن يبدأ بـ https:// أو http://.',
+            true
+          );
+          return;
+        }
+        cleanList.push({
+          id: row.id || 'link_' + i,
+          title: title,
+          subtitle: String(row.subtitle || '').trim(),
+          url: url,
+          platform: row.platform || 'globe',
+          imageKey: row.imageKey || 'eng',
+          customImageUrl: row.imageKey === 'custom' ? String(row.customImageUrl || '').trim() : '',
+        });
+      }
+
+      var updated = cloneCurrentData();
+      updated.meta.socialLinksTitle = titleIn.value.trim() || 'صفحاتنا الرسمية والتواصل';
+      updated.meta.socialLinksSubtitle = subIn.value.trim();
+      updated.socialLinks = cleanList;
+
+      persistSuperAdminConfig(
+        updated,
+        statusBox,
+        'تم حفظ روابط الصفحات الرسمية ونشرها بنجاح.',
+        'روابط الصفحات',
+        'تحديث روابط الصفحات الرسمية (العدد: ' + cleanList.length + ')'
+      );
+    });
+
+    actions.appendChild(addBtn);
+    actions.appendChild(saveBtn);
+    card.appendChild(statusBox);
+    card.appendChild(actions);
+    return card;
+  }
+
+  function buildLayoutEditorTab() {
+    var wrap = el('div', 'admin-section');
+    var statusBox = el('div', 'admin-status is-hidden');
+    wrap.appendChild(statusBox);
+
+    var data = cloneCurrentData();
+    var defaultQOrder = [
+      'block-certificate-type',
+      'block-school-district',
+      'block-institution-type',
+      'block-institution',
+      'block-branch',
+      'block-student-status',
+      'block-major',
+      'block-gpa',
+      'block-siblings',
+      'block-aid',
+      'block-humanitarian',
+    ];
+    var layoutState = Object.assign(
+      {
+        sectionOrder: ['disclaimer', 'calculator', 'social_links', 'eligibility'],
+        hiddenSections: [],
+        calculatorSideOrder: 'form_first',
+        questionOrder: defaultQOrder.slice(),
+        headerAlign: 'right',
+        containerWidth: 'standard',
+        showWatermark: true,
+        showFooterLogos: true,
+      },
+      data.layout || {}
+    );
+
+    if (!Array.isArray(layoutState.sectionOrder) || !layoutState.sectionOrder.length) {
+      layoutState.sectionOrder = ['disclaimer', 'calculator', 'social_links', 'eligibility'];
+    } else {
+      layoutState.sectionOrder = layoutState.sectionOrder.slice();
+    }
+    ['disclaimer', 'calculator', 'social_links', 'eligibility'].forEach(function (id) {
+      if (layoutState.sectionOrder.indexOf(id) === -1) layoutState.sectionOrder.push(id);
+    });
+
+    layoutState.hiddenSections = Array.isArray(layoutState.hiddenSections)
+      ? layoutState.hiddenSections.slice()
+      : [];
+
+    layoutState.questionOrder = Array.isArray(layoutState.questionOrder) && layoutState.questionOrder.length
+      ? layoutState.questionOrder.slice()
+      : defaultQOrder.slice();
+    defaultQOrder.forEach(function (qid) {
+      if (layoutState.questionOrder.indexOf(qid) === -1) layoutState.questionOrder.push(qid);
+    });
+
+    var sectionLabels = {
+      disclaimer: 'صندوق التنويه العلوي (هذا موقع غير رسمي)',
+      calculator: 'الحاسبة ولوحة تفاصيل النقاط',
+      social_links: 'قسم روابط صفحاتنا الرسمية',
+      eligibility: 'قسم شروط أهلية الطالب',
+    };
+
+    var questionLabels = {
+      'block-certificate-type': 'نوع شهادة الثانوية العامة',
+      'block-school-district': 'لواء مدرسة الثانوية / لواء الإقامة',
+      'block-institution-type': 'نوع المؤسسة (جامعة / كلية)',
+      'block-institution': 'اختيار المؤسسة التعليمية',
+      'block-branch': 'اختيار الفرع (للمتعددة)',
+      'block-student-status': 'حالة الطالب (مستجد / غير مستجد)',
+      'block-major': 'التخصص (طب بشري / أسنان / آخر)',
+      'block-gpa': 'إدخال المعدل',
+      'block-siblings': 'الإخوة الدارسون على مقاعد الدراسة',
+      'block-aid': 'المعونة الوطنية أو الدعم التكميلي',
+      'block-humanitarian': 'الحالة الإنسانية الاختيارية',
+    };
+
+    // بطاقة 1: ترتيب وإزاحة أقسام الصفحة الرئيسية
+    var secCard = el('div', 'admin-card');
+    secCard.appendChild(el('h3', 'admin-card-title', 'ترتيب أقسام الموقع الرئيسية وإظهارها'));
+    secCard.appendChild(
+      el(
+        'p',
+        'field-hint',
+        'هذه الأداة مخصصة للمالك المخفي فقط؛ يمكنك إزاحة أي قسم للأعلى أو للأسفل أو إخفاؤه مؤقتاً.'
+      )
+    );
+    var secList = el('div', 'editor-list');
+
+    function renderSectionOrderList() {
+      clearNode(secList);
+      layoutState.sectionOrder.forEach(function (secId, idx) {
+        var isHidden = layoutState.hiddenSections.indexOf(secId) !== -1;
+        var row = el('div', 'layout-order-row');
+        var info = el('div', 'layout-order-info');
+        info.appendChild(el('span', 'layout-order-num tabular-nums', String(idx + 1)));
+        info.appendChild(el('strong', '', sectionLabels[secId] || secId));
+
+        var ctrls = el('div', 'layout-order-controls');
+        var upBtn = el('button', 'btn btn-secondary btn-compact', '↑ للأعلى');
+        upBtn.type = 'button';
+        upBtn.disabled = idx === 0;
+        upBtn.addEventListener('click', function () {
+          if (idx === 0) return;
+          var tmp = layoutState.sectionOrder[idx - 1];
+          layoutState.sectionOrder[idx - 1] = layoutState.sectionOrder[idx];
+          layoutState.sectionOrder[idx] = tmp;
+          renderSectionOrderList();
+        });
+
+        var downBtn = el('button', 'btn btn-secondary btn-compact', '↓ للأسفل');
+        downBtn.type = 'button';
+        downBtn.disabled = idx === layoutState.sectionOrder.length - 1;
+        downBtn.addEventListener('click', function () {
+          if (idx === layoutState.sectionOrder.length - 1) return;
+          var tmp = layoutState.sectionOrder[idx + 1];
+          layoutState.sectionOrder[idx + 1] = layoutState.sectionOrder[idx];
+          layoutState.sectionOrder[idx] = tmp;
+          renderSectionOrderList();
+        });
+
+        var visBtn = el(
+          'button',
+          isHidden ? 'btn btn-gold btn-compact' : 'btn btn-secondary btn-compact',
+          isHidden ? 'مخفي (اضغط للإظهار)' : 'ظاهر (اضغط للإخفاء)'
+        );
+        visBtn.type = 'button';
+        visBtn.addEventListener('click', function () {
+          var pos = layoutState.hiddenSections.indexOf(secId);
+          if (pos === -1) layoutState.hiddenSections.push(secId);
+          else layoutState.hiddenSections.splice(pos, 1);
+          renderSectionOrderList();
+        });
+
+        ctrls.appendChild(upBtn);
+        ctrls.appendChild(downBtn);
+        ctrls.appendChild(visBtn);
+        row.appendChild(info);
+        row.appendChild(ctrls);
+        secList.appendChild(row);
+      });
+    }
+
+    renderSectionOrderList();
+    secCard.appendChild(secList);
+    wrap.appendChild(secCard);
+
+    // بطاقة 2: موضع الأعمدة والمظهر العام
+    var optCard = el('div', 'admin-card');
+    optCard.appendChild(el('h3', 'admin-card-title', 'توزيع الأعمدة والمظهر العام للموقع'));
+    var optGrid = el('div', 'editor-grid');
+
+    var sideSelect = el('select', 'field-control');
+    [
+      { value: 'form_first', label: 'نموذج الأسئلة أولاً ثم النتيجة (الافتراضي)' },
+      { value: 'result_first', label: 'لوحة النتيجة أولاً ثم نموذج الأسئلة' },
+    ].forEach(function (o) {
+      var op = document.createElement('option');
+      op.value = o.value;
+      op.textContent = o.label;
+      sideSelect.appendChild(op);
+    });
+    sideSelect.value = layoutState.calculatorSideOrder || 'form_first';
+
+    var alignSelect = el('select', 'field-control');
+    [
+      { value: 'right', label: 'محاذاة الترويسة لليمين (الافتراضي)' },
+      { value: 'center', label: 'توسيط عنوان الترويسة في المنتصف' },
+    ].forEach(function (o) {
+      var op = document.createElement('option');
+      op.value = o.value;
+      op.textContent = o.label;
+      alignSelect.appendChild(op);
+    });
+    alignSelect.value = layoutState.headerAlign || 'right';
+
+    var widthSelect = el('select', 'field-control');
+    [
+      { value: 'compact', label: 'عرض مضغوط (980px)' },
+      { value: 'standard', label: 'عرض قياسي متوازن (1180px)' },
+      { value: 'wide', label: 'عرض واسع (1320px)' },
+    ].forEach(function (o) {
+      var op = document.createElement('option');
+      op.value = o.value;
+      op.textContent = o.label;
+      widthSelect.appendChild(op);
+    });
+    widthSelect.value = layoutState.containerWidth || 'standard';
+
+    var wmSelect = el('select', 'field-control');
+    [
+      { value: 'show', label: 'إظهار العلامة المائية في الخلفية' },
+      { value: 'hide', label: 'إخفاء العلامة المائية في الخلفية' },
+    ].forEach(function (o) {
+      var op = document.createElement('option');
+      op.value = o.value;
+      op.textContent = o.label;
+      wmSelect.appendChild(op);
+    });
+    wmSelect.value = layoutState.showWatermark === false ? 'hide' : 'show';
+
+    var footerLogoSelect = el('select', 'field-control');
+    [
+      { value: 'show', label: 'إظهار شعارات التذييل السفلية' },
+      { value: 'hide', label: 'إخفاء شعارات التذييل السفلية' },
+    ].forEach(function (o) {
+      var op = document.createElement('option');
+      op.value = o.value;
+      op.textContent = o.label;
+      footerLogoSelect.appendChild(op);
+    });
+    footerLogoSelect.value = layoutState.showFooterLogos === false ? 'hide' : 'show';
+
+    var eligTitleIn = el('input', 'field-control');
+    eligTitleIn.type = 'text';
+    eligTitleIn.value = data.meta.eligibilityTitle || 'شروط أهلية الطالب';
+
+    optGrid.appendChild(makeFieldGroup('ترتيب عمود الحاسبة والنتائج', sideSelect));
+    optGrid.appendChild(makeFieldGroup('محاذاة الترويسة العلوية', alignSelect));
+    optGrid.appendChild(makeFieldGroup('عرض حاوية الموقع على الشاشات الكبيرة', widthSelect));
+    optGrid.appendChild(makeFieldGroup('العلامة المائية بالخلفية', wmSelect));
+    optGrid.appendChild(makeFieldGroup('شعارات أسفل الصفحة', footerLogoSelect));
+    optGrid.appendChild(makeFieldGroup('عنوان قسم شروط الأهلية', eligTitleIn));
+    optCard.appendChild(optGrid);
+    wrap.appendChild(optCard);
+
+    // بطاقة 3: ترتيب وإزاحة أسئلة الحاسبة
+    var qCard = el('div', 'admin-card');
+    qCard.appendChild(el('h3', 'admin-card-title', 'تقديم وتأخير أسئلة الحاسبة'));
+    qCard.appendChild(
+      el(
+        'p',
+        'field-hint',
+        'يتم إعادة ترقيم الأسئلة تلقائياً (1، 2، 3...) حسب الترتيب الذي تحدده هنا.'
+      )
+    );
+    var qList = el('div', 'editor-list');
+
+    function renderQuestionOrderList() {
+      clearNode(qList);
+      layoutState.questionOrder.forEach(function (qId, idx) {
+        var row = el('div', 'layout-order-row');
+        var info = el('div', 'layout-order-info');
+        info.appendChild(el('span', 'layout-order-num tabular-nums', String(idx + 1)));
+        info.appendChild(el('strong', '', questionLabels[qId] || qId));
+
+        var ctrls = el('div', 'layout-order-controls');
+        var upBtn = el('button', 'btn btn-secondary btn-compact', '↑ تقديم');
+        upBtn.type = 'button';
+        upBtn.disabled = idx === 0;
+        upBtn.addEventListener('click', function () {
+          if (idx === 0) return;
+          var tmp = layoutState.questionOrder[idx - 1];
+          layoutState.questionOrder[idx - 1] = layoutState.questionOrder[idx];
+          layoutState.questionOrder[idx] = tmp;
+          renderQuestionOrderList();
+        });
+
+        var downBtn = el('button', 'btn btn-secondary btn-compact', '↓ تأخير');
+        downBtn.type = 'button';
+        downBtn.disabled = idx === layoutState.questionOrder.length - 1;
+        downBtn.addEventListener('click', function () {
+          if (idx === layoutState.questionOrder.length - 1) return;
+          var tmp = layoutState.questionOrder[idx + 1];
+          layoutState.questionOrder[idx + 1] = layoutState.questionOrder[idx];
+          layoutState.questionOrder[idx] = tmp;
+          renderQuestionOrderList();
+        });
+
+        ctrls.appendChild(upBtn);
+        ctrls.appendChild(downBtn);
+        row.appendChild(info);
+        row.appendChild(ctrls);
+        qList.appendChild(row);
+      });
+    }
+
+    renderQuestionOrderList();
+    qCard.appendChild(qList);
+
+    var layoutActions = el('div', 'admin-toolbar');
+    var resetOrderBtn = el('button', 'btn btn-secondary', 'استعادة الترتيب الافتراضي');
+    resetOrderBtn.type = 'button';
+    resetOrderBtn.addEventListener('click', function () {
+      layoutState.sectionOrder = ['disclaimer', 'calculator', 'social_links', 'eligibility'];
+      layoutState.hiddenSections = [];
+      layoutState.questionOrder = defaultQOrder.slice();
+      sideSelect.value = 'form_first';
+      alignSelect.value = 'right';
+      widthSelect.value = 'standard';
+      wmSelect.value = 'show';
+      footerLogoSelect.value = 'show';
+      renderSectionOrderList();
+      renderQuestionOrderList();
+      showInlineStatus(statusBox, 'تم تجهيز الترتيب الافتراضي. اضغط حفظ لتطبيقه.', false);
+    });
+
+    var saveLayoutBtn = el('button', 'btn btn-primary', 'حفظ وتطبيق ترتيب وتخطيط الموقع');
+    saveLayoutBtn.type = 'button';
+    saveLayoutBtn.addEventListener('click', function () {
+      var updated = cloneCurrentData();
+      updated.meta.eligibilityTitle = eligTitleIn.value.trim() || 'شروط أهلية الطالب';
+      updated.layout = {
+        sectionOrder: layoutState.sectionOrder.slice(),
+        hiddenSections: layoutState.hiddenSections.slice(),
+        calculatorSideOrder: sideSelect.value,
+        questionOrder: layoutState.questionOrder.slice(),
+        headerAlign: alignSelect.value,
+        containerWidth: widthSelect.value,
+        showWatermark: wmSelect.value !== 'hide',
+        showFooterLogos: footerLogoSelect.value !== 'hide',
+      };
+
+      persistSuperAdminConfig(
+        updated,
+        statusBox,
+        'تم حفظ ترتيب وتخطيط الموقع وتطبيقه فوراً.',
+        'ترتيب وتخطيط الموقع',
+        'تعديل ترتيب أقسام وأسئلة ومظهر الموقع من بوابة المالك المخفية'
+      );
+    });
+
+    layoutActions.appendChild(resetOrderBtn);
+    layoutActions.appendChild(saveLayoutBtn);
+    qCard.appendChild(layoutActions);
+    wrap.appendChild(qCard);
+
+    return wrap;
+  }
+
   function buildEmergencyControlTab() {
     var wrap = el('div', 'admin-section');
     var statusBox = el('div', 'admin-status is-hidden');
@@ -1873,6 +2566,20 @@
     var logsBody = el('div', 'audit-log-list');
     logsCard.appendChild(logsBody);
 
+    var accessCard = el('div', 'admin-card');
+    accessCard.appendChild(
+      el('h3', 'admin-card-title', 'سجل دخول بوابة الإدارة (الموقع الجغرافي ونوع الجهاز)')
+    );
+    accessCard.appendChild(
+      el(
+        'p',
+        'field-hint',
+        'يُشترط على كل من يفتح لوحة الأدمن أو السوبر أدمن مشاركة موقعه الجغرافي وتسجيل نوع جهازه ومتصفحه تلقائياً هنا.'
+      )
+    );
+    var accessBody = el('div', 'audit-log-list');
+    accessCard.appendChild(accessBody);
+
     var snapshotsCard = el('div', 'admin-card');
     snapshotsCard.appendChild(
       el('h3', 'admin-card-title', 'النسخ الاحتياطية المحفوظة تلقائياً (لاستعادة أي بيانات محذوفة)')
@@ -1887,13 +2594,16 @@
     var snapshotsBody = el('div', 'editor-list');
     snapshotsCard.appendChild(snapshotsBody);
 
+    wrap.appendChild(accessCard);
     wrap.appendChild(logsCard);
     wrap.appendChild(snapshotsCard);
 
     function loadAuditAndSnapshots() {
       clearNode(logsBody);
+      clearNode(accessBody);
       clearNode(snapshotsBody);
       logsBody.appendChild(el('p', 'field-hint', 'جارٍ تحميل سجل التعديلات...'));
+      accessBody.appendChild(el('p', 'field-hint', 'جارٍ تحميل سجل المواقع والأجهزة...'));
       snapshotsBody.appendChild(el('p', 'field-hint', 'جارٍ تحميل النسخ الاحتياطية...'));
       if (isRoot && rootLogsBody) {
         clearNode(rootLogsBody);
@@ -1903,6 +2613,9 @@
       var promises = [
         window.GRANTS_FIREBASE.fetchAdminAuditLogs(),
         window.GRANTS_FIREBASE.fetchConfigSnapshots(),
+        typeof window.GRANTS_FIREBASE.fetchAdminAccessLogs === 'function'
+          ? window.GRANTS_FIREBASE.fetchAdminAccessLogs()
+          : Promise.resolve([]),
       ];
       if (isRoot && typeof window.GRANTS_FIREBASE.fetchRootAuditLogs === 'function') {
         promises.push(window.GRANTS_FIREBASE.fetchRootAuditLogs());
@@ -1912,7 +2625,8 @@
         .then(function (results) {
           var logs = results[0] || [];
           var snapshots = results[1] || [];
-          var rootLogs = results[2] || [];
+          var accessLogs = results[2] || [];
+          var rootLogs = results[3] || [];
 
           if (isRoot && rootLogsBody) {
             clearNode(rootLogsBody);
@@ -1933,6 +2647,65 @@
                 rootLogsBody.appendChild(item);
               });
             }
+          }
+
+          clearNode(accessBody);
+          if (!accessLogs.length) {
+            accessBody.appendChild(el('p', 'field-hint', 'لا توجد عمليات دخول مسجلة في بوابة الإدارة بعد.'));
+          } else {
+            accessLogs.forEach(function (entry) {
+              var item = el('div', 'audit-log-item');
+              var top = el('div', 'audit-log-top');
+              var actorLabel = entry.actorUsername
+                ? entry.actorUsername +
+                  (entry.actorRole === 'super_admin' ? ' (سوبر أدمن)' : ' (أدمن)')
+                : 'فتح بوابة الدخول (قبل تسجيل الحساب)';
+              top.appendChild(el('span', 'audit-log-actor', actorLabel));
+              top.appendChild(
+                el('span', 'audit-log-meta tabular-nums', formatTimestamp(entry.createdAtIso))
+              );
+              item.appendChild(top);
+
+              var summaryLine = el(
+                'p',
+                'audit-log-summary',
+                'الجهاز: ' +
+                  (entry.deviceLabel || '') +
+                  ' · المتصفح: ' +
+                  (entry.browserName || '') +
+                  ' · الشاشة: ' +
+                  (entry.screenResolution || '') +
+                  ' · المنطقة الزمنية: ' +
+                  (entry.timezone || '')
+              );
+              item.appendChild(summaryLine);
+
+              if (typeof entry.latitude === 'number' && typeof entry.longitude === 'number') {
+                var coordsLine = el('div', 'audit-log-top');
+                coordsLine.appendChild(
+                  el(
+                    'span',
+                    'audit-log-meta tabular-nums',
+                    'الإحداثيات: ' +
+                      entry.latitude +
+                      ', ' +
+                      entry.longitude +
+                      ' (دقة ±' +
+                      (entry.accuracyMeters || 0) +
+                      ' م)'
+                  )
+                );
+                var mapLink = el('a', 'map-inline-link', 'عرض الموقع على الخريطة');
+                mapLink.href =
+                  'https://www.google.com/maps?q=' +
+                  encodeURIComponent(String(entry.latitude) + ',' + String(entry.longitude));
+                mapLink.target = '_blank';
+                mapLink.rel = 'noopener noreferrer';
+                coordsLine.appendChild(mapLink);
+                item.appendChild(coordsLine);
+              }
+              accessBody.appendChild(item);
+            });
           }
 
           clearNode(logsBody);
@@ -2049,6 +2822,7 @@
         })
         .catch(function (err) {
           clearNode(logsBody);
+          clearNode(accessBody);
           clearNode(snapshotsBody);
           logsBody.appendChild(el('p', 'field-error', 'تعذر تحميل السجل: ' + (err.message || '')));
         });
@@ -2057,6 +2831,97 @@
     refreshBtn.addEventListener('click', loadAuditAndSnapshots);
     loadAuditAndSnapshots();
     return wrap;
+  }
+
+  function renderMandatoryAccessGate() {
+    clearNode(adminRoot);
+    var wrapper = el('div', 'admin-auth-wrap');
+    var card = el('div', 'admin-auth-card');
+    var devInfo = collectDeviceDetails();
+
+    card.appendChild(el('h1', 'admin-auth-title', 'التحقق الأمني لدخول بوابة الإدارة'));
+    card.appendChild(
+      el(
+        'p',
+        'panel-subheading',
+        'يُشترط قبل فتح لوحة الإدارة السماح بالوصول إلى موقعك الجغرافي (GPS) وتسجيل نوع جهازك لحماية البوابة.'
+      )
+    );
+
+    var infoBox = el('div', 'access-meta-box');
+    infoBox.appendChild(el('strong', '', 'بيانات الجهاز المكتشفة حالياً:'));
+    infoBox.appendChild(el('span', '', 'نوع الجهاز: ' + devInfo.deviceLabel));
+    infoBox.appendChild(el('span', '', 'المتصفح: ' + devInfo.browserName));
+    infoBox.appendChild(el('span', 'tabular-nums', 'دقة الشاشة: ' + devInfo.screenResolution));
+    infoBox.appendChild(el('span', '', 'المنطقة الزمنية: ' + devInfo.timezone));
+    card.appendChild(infoBox);
+
+    var gateErr = el('p', 'field-error is-hidden');
+    var verifyBtn = el('button', 'btn btn-primary', 'السماح بتحديد الموقع والمتابعة');
+    verifyBtn.type = 'button';
+
+    var backBtn = el('button', 'btn btn-secondary', 'العودة للحاسبة');
+    backBtn.type = 'button';
+    backBtn.addEventListener('click', exitToPublicCalculator);
+
+    verifyBtn.addEventListener('click', function () {
+      gateErr.classList.add('is-hidden');
+      if (!navigator.geolocation || typeof navigator.geolocation.getCurrentPosition !== 'function') {
+        gateErr.textContent = 'هذا المتصفح لا يدعم خدمة تحديد الموقع الجغرافي المطلوبة لدخول البوابة.';
+        gateErr.classList.remove('is-hidden');
+        return;
+      }
+
+      verifyBtn.disabled = true;
+      verifyBtn.textContent = 'جارٍ التحقق من الموقع ونوع الجهاز...';
+
+      navigator.geolocation.getCurrentPosition(
+        function (pos) {
+          var coords = pos && pos.coords ? pos.coords : {};
+          var telemetry = Object.assign({}, devInfo, {
+            latitude: coords.latitude,
+            longitude: coords.longitude,
+            accuracyMeters: Math.round(coords.accuracy || 0),
+            verifiedAt: new Date().toISOString(),
+          });
+          saveVerifiedGateTelemetry(telemetry);
+
+          if (window.GRANTS_FIREBASE && typeof window.GRANTS_FIREBASE.recordAdminAccessLog === 'function') {
+            window.GRANTS_FIREBASE.recordAdminAccessLog(
+              Object.assign({}, telemetry, { stage: 'gate_verified' })
+            ).catch(function () {});
+          }
+
+          if (currentUser && currentRole) {
+            maybeLogAuthenticatedEntry(currentUser, { role: currentRole, username: currentUsername });
+          }
+
+          renderPortalView();
+        },
+        function (geoErr) {
+          verifyBtn.disabled = false;
+          verifyBtn.textContent = 'إعادة فحص الموقع والمتابعة';
+          if (geoErr && geoErr.code === 1) {
+            gateErr.textContent =
+              'تم رفض إذن الموقع. لا يمكن فتح صفحة الإدارة دون تفعيل الموقع والسماح للمتصفح بالوصول إليه.';
+          } else {
+            gateErr.textContent =
+              'تعذر الوصول لإحداثيات الموقع حالياً. تأكد من تشغيل خدمة الموقع (GPS) ثم حاول مجدداً.';
+          }
+          gateErr.classList.remove('is-hidden');
+        },
+        { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
+      );
+    });
+
+    var actions = el('div', 'admin-auth-actions');
+    actions.appendChild(verifyBtn);
+    actions.appendChild(backBtn);
+    card.appendChild(gateErr);
+    card.appendChild(actions);
+
+    wrapper.appendChild(card);
+    adminRoot.appendChild(wrapper);
   }
 
   function renderAuthScreen() {
@@ -2379,6 +3244,11 @@
   }
 
   function renderPortalView() {
+    if (!isRootPortalRoute() && !getVerifiedGateTelemetry()) {
+      renderMandatoryAccessGate();
+      return;
+    }
+
     if (!authReady || !currentUser || !currentRole) {
       renderAuthScreen();
       return;
@@ -2411,9 +3281,9 @@
           (currentUsername || (currentUser.email ? currentUser.email.split('@')[0] : '')) +
           ' · ' +
           (isRoot
-            ? 'تحكم مطلق بالموقع والنسخ الاحتياطية وتجميد وإدارة كل الحسابات.'
+            ? 'تحكم مطلق بالموقع والترتيب والنسخ الاحتياطية وتجميد وإدارة كل الحسابات.'
             : isSuper
-            ? 'صلاحيات كاملة لتعديل القواعد والمؤسسات وإدارة الحسابات.'
+            ? 'صلاحيات كاملة لتعديل القواعد والمؤسسات وروابط الصفحات وإدارة الحسابات.'
             : 'عرض الإحصائيات العامة للزيارات والعمليات الحسابية فقط.')
       )
     );
@@ -2426,6 +3296,9 @@
     var logoutBtn = el('button', 'btn btn-secondary', 'تسجيل الخروج');
     logoutBtn.type = 'button';
     logoutBtn.addEventListener('click', function () {
+      try {
+        sessionStorage.removeItem(AUTH_LOGGED_KEY);
+      } catch (e) {}
       window.GRANTS_FIREBASE.logOut();
     });
 
@@ -2443,7 +3316,9 @@
       var tabs = isRoot
         ? [
             { id: 'emergency', label: 'التحكم الطارئ والحماية' },
-            { id: 'audit', label: 'سجل التعديلات والنسخ' },
+            { id: 'layout', label: 'ترتيب وتخطيط الموقع' },
+            { id: 'social', label: 'روابط الصفحات' },
+            { id: 'audit', label: 'السجلات والمواقع والنسخ' },
             { id: 'staff', label: 'التحكم بكل الأدمن' },
             { id: 'analytics', label: 'التحليلات العامة' },
             { id: 'texts', label: 'النصوص والتنويهات' },
@@ -2453,15 +3328,16 @@
           ]
         : [
             { id: 'analytics', label: 'التحليلات العامة' },
+            { id: 'social', label: 'روابط الصفحات' },
             { id: 'texts', label: 'النصوص والتنويهات' },
             { id: 'scoring', label: 'المعادلات والنقاط' },
             { id: 'institutions', label: 'المؤسسات والفروع' },
             { id: 'conditions', label: 'الشروط والألوية' },
-            { id: 'audit', label: 'سجل التعديلات والنسخ' },
+            { id: 'audit', label: 'السجلات والمواقع والنسخ' },
             { id: 'staff', label: 'الحسابات والنسخ الاحتياطي' },
           ];
 
-      if (!isRoot && activeTab === 'emergency') {
+      if (!isRoot && (activeTab === 'emergency' || activeTab === 'layout')) {
         activeTab = 'analytics';
       }
 
@@ -2482,6 +3358,10 @@
 
       if (activeTab === 'emergency' && isRoot) {
         main.appendChild(buildEmergencyControlTab());
+      } else if (activeTab === 'layout' && isRoot) {
+        main.appendChild(buildLayoutEditorTab());
+      } else if (activeTab === 'social') {
+        main.appendChild(buildSocialLinksEditorTab());
       } else if (activeTab === 'analytics') {
         main.appendChild(buildAnalyticsSection(true));
       } else if (activeTab === 'texts') {
@@ -2574,6 +3454,7 @@
         } else if (currentRole) {
           isBootstrapped = true;
           bootstrapChecked = true;
+          maybeLogAuthenticatedEntry(user, profile);
         }
         if (isPortalRoute()) {
           renderPortalView();

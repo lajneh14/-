@@ -15,6 +15,19 @@
   var footerCreditEl = document.getElementById('footer-credit');
   var logoEngNameEl = document.getElementById('logo-eng-name');
   var logoTasharakNameEl = document.getElementById('logo-tasharak-name');
+  var publicShellEl = document.getElementById('public-shell');
+  var publicMainContainer = document.getElementById('public-main-container');
+  var maintenanceBannerEl = document.getElementById('maintenance-banner');
+  var disclaimerSectionEl = document.getElementById('disclaimer-section-wrap');
+  var calculatorLayoutEl = document.getElementById('calculator-layout-wrap');
+  var socialLinksSectionEl = document.getElementById('social-links-section');
+  var socialLinksHeadingEl = document.getElementById('social-links-heading');
+  var socialLinksSubtitleEl = document.getElementById('social-links-subtitle');
+  var socialLinksGridEl = document.getElementById('social-links-grid');
+  var eligibilitySectionEl = document.getElementById('eligibility-section-wrap');
+  var eligibilityHeadingEl = document.getElementById('eligibility-heading');
+  var siteWatermarkEl = document.getElementById('site-watermark');
+  var footerLogosWrapEl = document.getElementById('footer-logos-wrap');
 
   // كتل الأسئلة
   var blockSchoolDistrict = document.getElementById('block-school-district');
@@ -172,12 +185,268 @@
     }
 
     // إعادة تعبئة قائمة شروط الأهلية
+    if (eligibilityHeadingEl) {
+      eligibilityHeadingEl.textContent = DATA.meta.eligibilityTitle || 'شروط أهلية الطالب';
+    }
     eligibilityList.innerHTML = '';
     DATA.eligibilityConditions.forEach(function (condition) {
       var li = document.createElement('li');
       li.textContent = condition;
       eligibilityList.appendChild(li);
     });
+
+    renderSocialLinksSection();
+    applySiteLayout();
+  }
+
+  function sanitizeExternalUrl(raw) {
+    var val = String(raw || '').trim();
+    if (/^https?:\/\//i.test(val)) {
+      return val;
+    }
+    return '';
+  }
+
+  function resolveSocialLinkImageSrc(item) {
+    if (item.imageKey === 'none') return '';
+    if (item.imageKey === 'tasharak') return '/assets/aistudio/tasharak-logo-color_cf60f4ac.webp';
+    if (item.imageKey === 'custom') return sanitizeExternalUrl(item.customImageUrl);
+    return '/assets/aistudio/1795908643005_0afe5ae3.png';
+  }
+
+  function createPlatformSvgIcon(platform) {
+    var ns = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+
+    function addPath(d) {
+      var p = document.createElementNS(ns, 'path');
+      p.setAttribute('d', d);
+      svg.appendChild(p);
+    }
+
+    if (platform === 'facebook') {
+      addPath('M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z');
+    } else if (platform === 'instagram') {
+      var r = document.createElementNS(ns, 'rect');
+      r.setAttribute('x', '2');
+      r.setAttribute('y', '2');
+      r.setAttribute('width', '20');
+      r.setAttribute('height', '20');
+      r.setAttribute('rx', '5');
+      svg.appendChild(r);
+      addPath('M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z');
+      addPath('M17.5 6.5h.01');
+    } else if (platform === 'telegram') {
+      addPath('M22 2L11 13');
+      addPath('M22 2l-7 20-4-9-9-4 20-7z');
+    } else if (platform === 'whatsapp') {
+      addPath('M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z');
+    } else if (platform === 'youtube') {
+      addPath('M22.54 6.42a2.78 2.78 0 0 0-1.94-2C18.88 4 12 4 12 4s-6.88 0-8.6.46a2.78 2.78 0 0 0-1.94 2A29 29 0 0 0 1 11.75a29 29 0 0 0 .46 5.33A2.78 2.78 0 0 0 3.4 19c1.72.46 8.6.46 8.6.46s6.88 0 8.6-.46a2.78 2.78 0 0 0 1.94-2 29 29 0 0 0 .46-5.25 29 29 0 0 0-.46-5.33z');
+      addPath('M9.75 15.02l5.75-3.27-5.75-3.27v6.54z');
+    } else if (platform === 'tiktok') {
+      addPath('M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5');
+    } else if (platform === 'x') {
+      addPath('M4 4l16 16');
+      addPath('M20 4L4 20');
+    } else if (platform === 'linkedin') {
+      addPath('M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-2-2 2 2 0 0 0-2 2v7h-4v-7a6 6 0 0 1 6-6z');
+      var r2 = document.createElementNS(ns, 'rect');
+      r2.setAttribute('x', '2');
+      r2.setAttribute('y', '9');
+      r2.setAttribute('width', '4');
+      r2.setAttribute('height', '12');
+      svg.appendChild(r2);
+      var c2 = document.createElementNS(ns, 'circle');
+      c2.setAttribute('cx', '4');
+      c2.setAttribute('cy', '4');
+      c2.setAttribute('r', '2');
+      svg.appendChild(c2);
+    } else {
+      var c3 = document.createElementNS(ns, 'circle');
+      c3.setAttribute('cx', '12');
+      c3.setAttribute('cy', '12');
+      c3.setAttribute('r', '10');
+      svg.appendChild(c3);
+      addPath('M2 12h20');
+      addPath('M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z');
+    }
+    return svg;
+  }
+
+  function renderSocialLinksSection() {
+    if (!socialLinksSectionEl || !socialLinksGridEl) return;
+    if (socialLinksHeadingEl) {
+      socialLinksHeadingEl.textContent = DATA.meta.socialLinksTitle || 'صفحاتنا الرسمية والتواصل';
+    }
+    if (socialLinksSubtitleEl) {
+      socialLinksSubtitleEl.textContent =
+        DATA.meta.socialLinksSubtitle || 'تابعوا أحدث الإعلانات والإرشادات الطلابية عبر صفحاتنا الرسمية.';
+    }
+
+    while (socialLinksGridEl.firstChild) {
+      socialLinksGridEl.removeChild(socialLinksGridEl.firstChild);
+    }
+
+    var links = Array.isArray(DATA.socialLinks) ? DATA.socialLinks : [];
+    var validCount = 0;
+
+    links.forEach(function (item) {
+      if (!item || typeof item !== 'object') return;
+      var safeUrl = sanitizeExternalUrl(item.url);
+      if (!safeUrl) return;
+      validCount += 1;
+
+      var card = document.createElement('a');
+      card.className = 'social-link-card';
+      card.href = safeUrl;
+      card.target = '_blank';
+      card.rel = 'noopener noreferrer';
+
+      var mainWrap = document.createElement('div');
+      mainWrap.className = 'social-link-main';
+
+      var mediaWrap = document.createElement('div');
+      mediaWrap.className = 'social-link-media';
+
+      var imgSrc = resolveSocialLinkImageSrc(item);
+      if (imgSrc) {
+        var imgBox = document.createElement('div');
+        imgBox.className = 'social-link-img-box';
+        var img = document.createElement('img');
+        img.src = imgSrc;
+        img.alt = item.title || 'شعار الصفحة';
+        img.loading = 'lazy';
+        img.referrerPolicy = 'no-referrer';
+        img.addEventListener('error', function () {
+          imgBox.classList.add('is-hidden');
+        });
+        imgBox.appendChild(img);
+        mediaWrap.appendChild(imgBox);
+      }
+
+      var iconBadge = document.createElement('div');
+      iconBadge.className = 'social-link-icon-badge';
+      iconBadge.appendChild(createPlatformSvgIcon(item.platform));
+      mediaWrap.appendChild(iconBadge);
+
+      var textWrap = document.createElement('div');
+      textWrap.className = 'social-link-text';
+      var titleSpan = document.createElement('span');
+      titleSpan.className = 'social-link-title';
+      titleSpan.textContent = item.title || 'صفحة رسمية';
+      textWrap.appendChild(titleSpan);
+
+      if (item.subtitle) {
+        var subSpan = document.createElement('span');
+        subSpan.className = 'social-link-sub';
+        subSpan.textContent = item.subtitle;
+        textWrap.appendChild(subSpan);
+      }
+
+      mainWrap.appendChild(mediaWrap);
+      mainWrap.appendChild(textWrap);
+
+      var arrowSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      arrowSvg.setAttribute('class', 'social-link-arrow');
+      arrowSvg.setAttribute('viewBox', '0 0 24 24');
+      arrowSvg.setAttribute('fill', 'none');
+      arrowSvg.setAttribute('stroke', 'currentColor');
+      arrowSvg.setAttribute('stroke-width', '2');
+      arrowSvg.setAttribute('stroke-linecap', 'round');
+      arrowSvg.setAttribute('stroke-linejoin', 'round');
+      arrowSvg.setAttribute('aria-hidden', 'true');
+      var ap = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+      ap.setAttribute('points', '15 18 9 12 15 6');
+      arrowSvg.appendChild(ap);
+
+      card.appendChild(mainWrap);
+      card.appendChild(arrowSvg);
+      socialLinksGridEl.appendChild(card);
+    });
+
+    socialLinksSectionEl.dataset.hasLinks = validCount > 0 ? 'true' : 'false';
+  }
+
+  function applySiteLayout() {
+    var layout = DATA.layout || {};
+    var hidden = Array.isArray(layout.hiddenSections) ? layout.hiddenSections : [];
+
+    if (publicShellEl) {
+      publicShellEl.classList.toggle('layout-header-center', layout.headerAlign === 'center');
+      publicShellEl.classList.toggle('layout-width-compact', layout.containerWidth === 'compact');
+      publicShellEl.classList.toggle('layout-width-wide', layout.containerWidth === 'wide');
+    }
+
+    if (siteWatermarkEl) {
+      siteWatermarkEl.classList.toggle('is-hidden', layout.showWatermark === false);
+    }
+    if (footerLogosWrapEl) {
+      footerLogosWrapEl.classList.toggle('is-hidden', layout.showFooterLogos === false);
+    }
+
+    if (calculatorLayoutEl) {
+      calculatorLayoutEl.classList.toggle(
+        'layout-calc-result-first',
+        layout.calculatorSideOrder === 'result_first'
+      );
+    }
+
+    var sectionMap = {
+      disclaimer: disclaimerSectionEl,
+      calculator: calculatorLayoutEl,
+      social_links: socialLinksSectionEl,
+      eligibility: eligibilitySectionEl,
+    };
+
+    var order = Array.isArray(layout.sectionOrder)
+      ? layout.sectionOrder.slice()
+      : ['disclaimer', 'calculator', 'social_links', 'eligibility'];
+    ['disclaimer', 'calculator', 'social_links', 'eligibility'].forEach(function (id) {
+      if (order.indexOf(id) === -1) order.push(id);
+    });
+
+    if (publicMainContainer) {
+      var isMaintenanceActive =
+        maintenanceBannerEl && !maintenanceBannerEl.classList.contains('is-hidden');
+      if (maintenanceBannerEl) {
+        publicMainContainer.appendChild(maintenanceBannerEl);
+      }
+      order.forEach(function (secId) {
+        var elNode = sectionMap[secId];
+        if (!elNode) return;
+        publicMainContainer.appendChild(elNode);
+        var shouldHide = isMaintenanceActive || hidden.indexOf(secId) !== -1;
+        if (secId === 'social_links' && elNode.dataset.hasLinks !== 'true') {
+          shouldHide = true;
+        }
+        elNode.classList.toggle('is-hidden', shouldHide);
+      });
+    }
+
+    // إعادة ترتيب أسئلة الحاسبة عند التخصيص من الأدمن المخفي
+    if (form) {
+      var actionsEl = form.querySelector('.form-actions');
+      var qOrder = Array.isArray(layout.questionOrder) ? layout.questionOrder : [];
+      qOrder.forEach(function (blockId) {
+        var blockEl = document.getElementById(blockId);
+        if (blockEl && blockEl.parentNode === form) {
+          if (actionsEl) {
+            form.insertBefore(blockEl, actionsEl);
+          } else {
+            form.appendChild(blockEl);
+          }
+        }
+      });
+      renumberVisibleSteps();
+    }
   }
 
   function getRadioValue(name) {
@@ -1222,9 +1491,10 @@
       var htmlDoc =
         '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="UTF-8" />' +
         '<title>' + escapeHtml(DATA.meta.siteTitle) + '</title>' +
+        '<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap" rel="stylesheet" />' +
         '<style>' +
         '*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact;}' +
-        'body{font-family:Tahoma,Arial,sans-serif;background:#FFF9EF;color:#23080B;margin:24px;line-height:1.7;}' +
+        'body{font-family:"Cairo",Tahoma,Arial,sans-serif;background:#FFF9EF;color:#23080B;margin:24px;line-height:1.7;}' +
         '.card{position:relative;overflow:hidden;max-width:780px;margin:0 auto;background:#fff;border:2px solid #960112;border-radius:14px;padding:28px;}' +
         '.cert-watermark{position:absolute;inset:0;z-index:0;pointer-events:none;user-select:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:64px;transform:rotate(-18deg);opacity:0.085;}' +
         '.cert-wm-stamp{display:flex;flex-direction:column;align-items:center;gap:8px;}' +
@@ -1438,7 +1708,8 @@
 
   if (
     window.GRANTS_ANALYTICS &&
-    window.location.hash !== '#' + ['/sys', 'ctrl', '9x4k7m2q', 'j0rd4n'].join('-')
+    window.location.hash !== '#' + ['/sys', 'ctrl', '9x4k7m2q', 'j0rd4n'].join('-') &&
+    window.location.hash !== '#' + ['/root', 'vault', '8z3p6w9n', 'master'].join('-')
   ) {
     window.GRANTS_ANALYTICS.trackVisit();
   }
