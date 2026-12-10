@@ -91,8 +91,245 @@
     return wrap;
   }
 
+  function createEyeIcon(isVisible) {
+    var ns = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+
+    var p1 = document.createElementNS(ns, 'path');
+    p1.setAttribute('d', 'M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z');
+    svg.appendChild(p1);
+
+    var c = document.createElementNS(ns, 'circle');
+    c.setAttribute('cx', '12');
+    c.setAttribute('cy', '12');
+    c.setAttribute('r', '3');
+    svg.appendChild(c);
+
+    if (isVisible) {
+      var line = document.createElementNS(ns, 'line');
+      line.setAttribute('x1', '2');
+      line.setAttribute('y1', '2');
+      line.setAttribute('x2', '22');
+      line.setAttribute('y2', '22');
+      svg.appendChild(line);
+    }
+    return svg;
+  }
+
+  function makePasswordField(placeholder, autocompleteAttr) {
+    var wrap = el('div', 'password-input-wrap');
+    var input = el('input', 'field-control');
+    input.type = 'text';
+    input.autocomplete = autocompleteAttr || 'off';
+    input.spellcheck = false;
+    input.setAttribute('autocapitalize', 'none');
+    input.placeholder = placeholder || 'أدخل كلمة المرور';
+
+    var isShown = true;
+    var toggleBtn = el('button', 'password-toggle-btn');
+    toggleBtn.type = 'button';
+
+    function refreshToggleVisual() {
+      clearNode(toggleBtn);
+      toggleBtn.appendChild(createEyeIcon(isShown));
+      toggleBtn.appendChild(document.createTextNode(isShown ? 'إخفاء' : 'إظهار'));
+      toggleBtn.setAttribute('aria-label', isShown ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور');
+    }
+
+    refreshToggleVisual();
+    toggleBtn.addEventListener('click', function () {
+      isShown = !isShown;
+      input.type = isShown ? 'text' : 'password';
+      refreshToggleVisual();
+    });
+
+    wrap.appendChild(input);
+    wrap.appendChild(toggleBtn);
+    return { wrap: wrap, input: input };
+  }
+
   function cloneCurrentData() {
     return JSON.parse(JSON.stringify(window.GRANTS_CALCULATOR_DATA));
+  }
+
+  function countAllDistricts(regions) {
+    var total = 0;
+    (regions || []).forEach(function (r) {
+      (r.governorates || []).forEach(function (g) {
+        total += (g.districts || []).length;
+      });
+    });
+    return total;
+  }
+
+  function describeConfigChanges(prev, next, sectionLabel) {
+    var changes = [];
+    if (!prev || !next) {
+      return 'تعديل في ' + sectionLabel;
+    }
+
+    var metaLabels = {
+      siteTitle: 'عنوان الموقع',
+      siteSubtitle: 'العنوان الفرعي',
+      disclaimerTitle: 'عنوان التنويه العلوي',
+      disclaimerText: 'نص التنويه العلوي',
+      schoolDistrictNote: 'ملاحظة لواء المدرسة',
+      foreignDistrictNote: 'ملاحظة اللواء للشهادة غير الأردنية',
+      foreignGpaEquivalencyNote: 'ملاحظة معادلة الشهادة الأجنبية',
+      multiBranchGeneralNote: 'تنويه تعدد الفروع العام',
+      multiBranchSelectedNote: 'تنويه تعدد الفروع عند الاختيار',
+      footerLine: 'سطر الحقوق',
+    };
+
+    Object.keys(metaLabels).forEach(function (k) {
+      var a = prev.meta && prev.meta[k] ? prev.meta[k] : '';
+      var b = next.meta && next.meta[k] ? next.meta[k] : '';
+      if (a !== b) {
+        changes.push('تعديل ' + metaLabels[k]);
+      }
+    });
+
+    if ((prev.foreignIncompleteMessage || '') !== (next.foreignIncompleteMessage || '')) {
+      changes.push('تعديل رسالة الشهادة غير الأردنية');
+    }
+    if (prev.foreignGeoPoints !== next.foreignGeoPoints) {
+      changes.push('تعديل نقاط الموقع للشهادة غير الأردنية');
+    }
+
+    if (prev.scoring && next.scoring) {
+      if (prev.scoring.baseMaxTotal !== next.scoring.baseMaxTotal) {
+        changes.push(
+          'السقف الأساسي (' + prev.scoring.baseMaxTotal + ' ← ' + next.scoring.baseMaxTotal + ')'
+        );
+      }
+      if (prev.scoring.withHumanitarianMaxTotal !== next.scoring.withHumanitarianMaxTotal) {
+        changes.push(
+          'السقف مع الحالة الإنسانية (' +
+            prev.scoring.withHumanitarianMaxTotal +
+            ' ← ' +
+            next.scoring.withHumanitarianMaxTotal +
+            ')'
+        );
+      }
+      if (prev.scoring.aid.pointsIfBeneficiary !== next.scoring.aid.pointsIfBeneficiary) {
+        changes.push('نقاط المعونة الوطنية (' + next.scoring.aid.pointsIfBeneficiary + ')');
+      }
+      if (
+        prev.scoring.siblings.pointsPerSibling !== next.scoring.siblings.pointsPerSibling ||
+        prev.scoring.siblings.maxCounted !== next.scoring.siblings.maxCounted
+      ) {
+        changes.push('قواعد نقاط الإخوة');
+      }
+      if ((prev.scoring.siblings.noteText || '') !== (next.scoring.siblings.noteText || '')) {
+        changes.push('ملاحظة الإخوة');
+      }
+      if ((prev.scoring.humanitarian.noteText || '') !== (next.scoring.humanitarian.noteText || '')) {
+        changes.push('ملاحظة الحالات الإنسانية');
+      }
+
+      var geoChanged = Object.keys(prev.scoring.geographic.rules || {}).some(function (gk) {
+        return (
+          prev.scoring.geographic.rules[gk].points !== next.scoring.geographic.rules[gk].points
+        );
+      });
+      if (geoChanged) {
+        changes.push('نقاط الموقع الجغرافي');
+      }
+
+      var formulasChanged = Object.keys(prev.scoring.academic.formulas || {}).some(function (fk) {
+        return (
+          JSON.stringify(prev.scoring.academic.formulas[fk]) !==
+          JSON.stringify(next.scoring.academic.formulas[fk])
+        );
+      });
+      if (formulasChanged) {
+        changes.push('معادلات التحصيل الأكاديمي');
+      }
+
+      if (
+        JSON.stringify(prev.scoring.humanitarian.cases) !==
+        JSON.stringify(next.scoring.humanitarian.cases)
+      ) {
+        changes.push('قائمة الحالات الإنسانية');
+      }
+    }
+
+    if (JSON.stringify(prev.institutions) !== JSON.stringify(next.institutions)) {
+      var prevInstMap = {};
+      (prev.institutions || []).forEach(function (inst) {
+        prevInstMap[inst.id] = inst;
+      });
+      var nextInstMap = {};
+      (next.institutions || []).forEach(function (inst) {
+        nextInstMap[inst.id] = inst;
+      });
+      var addedInst = (next.institutions || [])
+        .filter(function (i) {
+          return !prevInstMap[i.id];
+        })
+        .map(function (i) {
+          return i.name;
+        });
+      var removedInst = (prev.institutions || [])
+        .filter(function (i) {
+          return !nextInstMap[i.id];
+        })
+        .map(function (i) {
+          return i.name;
+        });
+      var modifiedInst = (next.institutions || [])
+        .filter(function (i) {
+          return prevInstMap[i.id] && JSON.stringify(prevInstMap[i.id]) !== JSON.stringify(i);
+        })
+        .map(function (i) {
+          return i.name;
+        });
+      if (addedInst.length) changes.push('إضافة مؤسسة: ' + addedInst.join('، '));
+      if (removedInst.length) changes.push('حذف مؤسسة: ' + removedInst.join('، '));
+      if (modifiedInst.length) changes.push('تعديل مؤسسة/فروع: ' + modifiedInst.join('، '));
+    }
+
+    if (JSON.stringify(prev.eligibilityConditions) !== JSON.stringify(next.eligibilityConditions)) {
+      changes.push(
+        'تعديل شروط الأهلية (العدد: ' +
+          (prev.eligibilityConditions || []).length +
+          ' ← ' +
+          (next.eligibilityConditions || []).length +
+          ')'
+      );
+    }
+
+    if (JSON.stringify(prev.regions) !== JSON.stringify(next.regions)) {
+      changes.push(
+        'تعديل الألوية (الإجمالي: ' +
+          countAllDistricts(prev.regions) +
+          ' ← ' +
+          countAllDistricts(next.regions) +
+          ')'
+      );
+    }
+
+    if (!changes.length) {
+      return 'حفظ بيانات في قسم: ' + sectionLabel;
+    }
+    return changes.join(' · ').slice(0, 580);
+  }
+
+  function logAdminAction(actionType, section, summary) {
+    if (window.GRANTS_FIREBASE && typeof window.GRANTS_FIREBASE.recordAdminAuditLog === 'function') {
+      window.GRANTS_FIREBASE.recordAdminAuditLog({
+        actionType: actionType,
+        section: section,
+        summary: summary,
+      }).catch(function () {});
+    }
   }
 
   function renderBarListCard(title, rows, totalBase) {
@@ -176,7 +413,12 @@
         }
         resetStatsBtn.disabled = true;
         window.GRANTS_FIREBASE.clearRemoteAnalyticsBatch()
-          .then(function () {
+          .then(function (deletedCount) {
+            logAdminAction(
+              'analytics_clear',
+              'التحليلات العامة',
+              'مسح دفعة من سجل التحليلات (' + (deletedCount || 0) + ' سجل)'
+            );
             renderPortalView();
           })
           .catch(function (err) {
@@ -389,9 +631,15 @@
     return container;
   }
 
-  function persistSuperAdminConfig(updatedData, statusBox, successMessage) {
-    showInlineStatus(statusBox, 'جارٍ حفظ التعديلات في قاعدة البيانات...', false);
-    window.GRANTS_CONFIG_STORE.saveOverrides(updatedData)
+  function persistSuperAdminConfig(updatedData, statusBox, successMessage, sectionName, customSummary) {
+    showInlineStatus(statusBox, 'جارٍ حفظ التعديلات والنسخة الاحتياطية...', false);
+    var summaryText =
+      customSummary || describeConfigChanges(window.GRANTS_CALCULATOR_DATA, updatedData, sectionName || 'الإعدادات');
+    window.GRANTS_CONFIG_STORE.saveOverrides(updatedData, {
+      actionType: 'config_update',
+      section: sectionName || 'إعدادات الحاسبة',
+      summary: summaryText,
+    })
       .then(function () {
         showInlineStatus(statusBox, successMessage, false);
       })
@@ -461,7 +709,8 @@
       persistSuperAdminConfig(
         updated,
         statusBox,
-        'تم حفظ النصوص والتنويهات وتعميمها في قاعدة البيانات بنجاح.'
+        'تم حفظ النصوص والتنويهات وتعميمها في قاعدة البيانات بنجاح.',
+        'النصوص والتنويهات'
       );
     });
 
@@ -669,7 +918,12 @@
         return r.label.trim().length > 0;
       });
 
-      persistSuperAdminConfig(updated, statusBox, 'تم حفظ المعادلات والنقاط في قاعدة البيانات بنجاح.');
+      persistSuperAdminConfig(
+        updated,
+        statusBox,
+        'تم حفظ المعادلات والنقاط في قاعدة البيانات بنجاح.',
+        'المعادلات والنقاط'
+      );
     });
 
     card.appendChild(statusBox);
@@ -737,7 +991,11 @@
         ],
       });
       selectedInstIndex = data.institutions.length - 1;
-      window.GRANTS_CONFIG_STORE.saveOverrides(data).then(function () {
+      window.GRANTS_CONFIG_STORE.saveOverrides(data, {
+        actionType: 'config_update',
+        section: 'المؤسسات والفروع',
+        summary: 'إضافة مؤسسة جديدة: مؤسسة تعليمية جديدة',
+      }).then(function () {
         renderPortalView();
       });
     });
@@ -873,7 +1131,12 @@
       currentInst.subCategoryLabel = catSel.value === 'university' ? 'جامعة حكومية' : 'كلية حكومية';
       currentInst.affiliation = affIn.value.trim();
       data.institutions[selectedInstIndex] = currentInst;
-      persistSuperAdminConfig(data, statusBox, 'تم حفظ بيانات المؤسسة وفروعها في قاعدة البيانات.');
+      persistSuperAdminConfig(
+        data,
+        statusBox,
+        'تم حفظ بيانات المؤسسة وفروعها في قاعدة البيانات.',
+        'المؤسسات والفروع'
+      );
     });
 
     var delInstBtn = el('button', 'btn btn-danger', 'حذف المؤسسة');
@@ -883,9 +1146,16 @@
         showInlineStatus(statusBox, 'يجب الإبقاء على مؤسسة واحدة على الأقل.', true);
         return;
       }
+      var removedName = data.institutions[selectedInstIndex]
+        ? data.institutions[selectedInstIndex].name
+        : '';
       data.institutions.splice(selectedInstIndex, 1);
       selectedInstIndex = 0;
-      window.GRANTS_CONFIG_STORE.saveOverrides(data).then(function () {
+      window.GRANTS_CONFIG_STORE.saveOverrides(data, {
+        actionType: 'config_update',
+        section: 'المؤسسات والفروع',
+        summary: 'حذف مؤسسة: ' + removedName,
+      }).then(function () {
         renderPortalView();
       });
     });
@@ -1002,7 +1272,12 @@
       data.eligibilityConditions = data.eligibilityConditions.filter(function (c) {
         return c.trim().length > 0;
       });
-      persistSuperAdminConfig(data, statusBox, 'تم حفظ الشروط والألوية في قاعدة البيانات.');
+      persistSuperAdminConfig(
+        data,
+        statusBox,
+        'تم حفظ الشروط والألوية في قاعدة البيانات.',
+        'الشروط والألوية'
+      );
     });
 
     card.appendChild(statusBox);
@@ -1022,12 +1297,10 @@
     var newUsernameIn = el('input', 'field-control');
     newUsernameIn.type = 'text';
     newUsernameIn.autocomplete = 'off';
-    newUsernameIn.placeholder = 'مثال: admin_tasharak';
+    newUsernameIn.autocapitalize = 'none';
+    newUsernameIn.placeholder = 'أدخل اسم المستخدم';
 
-    var newPassIn = el('input', 'field-control');
-    newPassIn.type = 'password';
-    newPassIn.autocomplete = 'new-password';
-    newPassIn.placeholder = '8 أحرف أو أرقام على الأقل';
+    var newPassField = makePasswordField('أدخل كلمة المرور', 'new-password');
 
     var newRoleSel = el('select', 'field-control');
     [
@@ -1050,7 +1323,7 @@
         'أحرف إنجليزية وأرقام أو (. _ -) بدون مسافات (3 خانات فأكثر).'
       )
     );
-    createBox.appendChild(makeFieldGroup('كلمة المرور', newPassIn));
+    createBox.appendChild(makeFieldGroup('كلمة المرور', newPassField.wrap));
     createBox.appendChild(makeFieldGroup('الصلاحية', newRoleSel));
     createBox.appendChild(createAccountBtn);
     card.appendChild(createBox);
@@ -1088,13 +1361,30 @@
                 toggleRoleBtn.type = 'button';
                 toggleRoleBtn.addEventListener('click', function () {
                   var nextRole = adm.role === 'super_admin' ? 'admin' : 'super_admin';
-                  window.GRANTS_FIREBASE.updateStaffRole(adm.uid, nextRole).then(loadAndRenderStaff);
+                  window.GRANTS_FIREBASE.updateStaffRole(adm.uid, nextRole).then(function () {
+                    logAdminAction(
+                      'staff_role_update',
+                      'إدارة الحسابات',
+                      'تغيير صلاحية الحساب (' +
+                        displayName +
+                        ') إلى ' +
+                        (nextRole === 'super_admin' ? 'سوبر أدمن' : 'أدمن عادي')
+                    );
+                    loadAndRenderStaff();
+                  });
                 });
 
                 var revokeBtn = el('button', 'btn btn-danger', 'إيقاف الصلاحية');
                 revokeBtn.type = 'button';
                 revokeBtn.addEventListener('click', function () {
-                  window.GRANTS_FIREBASE.revokeStaffMember(adm.uid).then(loadAndRenderStaff);
+                  window.GRANTS_FIREBASE.revokeStaffMember(adm.uid).then(function () {
+                    logAdminAction(
+                      'staff_revoke',
+                      'إدارة الحسابات',
+                      'إيقاف صلاحية الحساب (' + displayName + ')'
+                    );
+                    loadAndRenderStaff();
+                  });
                 });
 
                 row.appendChild(toggleRoleBtn);
@@ -1114,17 +1404,26 @@
 
     createAccountBtn.addEventListener('click', function () {
       var uname = newUsernameIn.value.trim();
-      var pass = newPassIn.value;
+      var pass = newPassField.input.value;
+      var roleVal = newRoleSel.value;
       if (!uname || !pass) {
         showInlineStatus(statusBox, 'يرجى إدخال اسم المستخدم وكلمة المرور.', true);
         return;
       }
       createAccountBtn.disabled = true;
-      window.GRANTS_FIREBASE.createStaffAccount(uname, pass, newRoleSel.value)
+      window.GRANTS_FIREBASE.createStaffAccount(uname, pass, roleVal)
         .then(function (created) {
           createAccountBtn.disabled = false;
           newUsernameIn.value = '';
-          newPassIn.value = '';
+          newPassField.input.value = '';
+          logAdminAction(
+            'staff_create',
+            'إدارة الحسابات',
+            'إنشاء حساب (' +
+              created.username +
+              ') بصلاحية ' +
+              (roleVal === 'super_admin' ? 'سوبر أدمن' : 'أدمن عادي')
+          );
           showInlineStatus(
             statusBox,
             'تم إنشاء الحساب (' + created.username + ') وتفعيل صلاحيته فوراً.',
@@ -1147,29 +1446,27 @@
     // تغيير كلمة المرور للحساب الحالي
     var passBox = el('div', 'editor-subbox');
     passBox.appendChild(el('strong', '', 'تغيير كلمة المرور لحسابك الحالي'));
-    var myNewPass1 = el('input', 'field-control');
-    myNewPass1.type = 'password';
-    myNewPass1.autocomplete = 'new-password';
-    myNewPass1.placeholder = 'كلمة المرور الجديدة (8 خانات فأكثر)';
-
-    var myNewPass2 = el('input', 'field-control');
-    myNewPass2.type = 'password';
-    myNewPass2.autocomplete = 'new-password';
-    myNewPass2.placeholder = 'تأكيد كلمة المرور الجديدة';
+    var myNewPass1Field = makePasswordField('أدخل كلمة المرور الجديدة', 'new-password');
+    var myNewPass2Field = makePasswordField('تأكيد كلمة المرور الجديدة', 'new-password');
 
     var updatePassBtn = el('button', 'btn btn-secondary', 'تحديث كلمة المرور');
     updatePassBtn.type = 'button';
     updatePassBtn.addEventListener('click', function () {
-      if (myNewPass1.value !== myNewPass2.value) {
+      if (myNewPass1Field.input.value !== myNewPass2Field.input.value) {
         showInlineStatus(statusBox, 'كلمتا المرور غير متطابقتين.', true);
         return;
       }
       updatePassBtn.disabled = true;
-      window.GRANTS_FIREBASE.changeMyPassword(myNewPass1.value)
+      window.GRANTS_FIREBASE.changeMyPassword(myNewPass1Field.input.value)
         .then(function () {
           updatePassBtn.disabled = false;
-          myNewPass1.value = '';
-          myNewPass2.value = '';
+          myNewPass1Field.input.value = '';
+          myNewPass2Field.input.value = '';
+          logAdminAction(
+            'password_change',
+            'إدارة الحسابات',
+            'تحديث كلمة المرور الخاصة بالحساب الحالي'
+          );
           showInlineStatus(statusBox, 'تم تحديث كلمة المرور بنجاح.', false);
         })
         .catch(function (err) {
@@ -1181,12 +1478,12 @@
           );
         });
     });
-    passBox.appendChild(makeFieldGroup('كلمة المرور الجديدة', myNewPass1));
-    passBox.appendChild(makeFieldGroup('تأكيد كلمة المرور الجديدة', myNewPass2));
+    passBox.appendChild(makeFieldGroup('كلمة المرور الجديدة', myNewPass1Field.wrap));
+    passBox.appendChild(makeFieldGroup('تأكيد كلمة المرور الجديدة', myNewPass2Field.wrap));
     passBox.appendChild(updatePassBtn);
     card.appendChild(passBox);
 
-    // تصدير واستعادة الإعدادات الافتراضية
+    // تصدير واستعادة الإعدادات الافتراضية (مع التحقق بكلمة مرور الحساب الحالي)
     var backupBox = el('div', 'editor-subbox');
     backupBox.appendChild(el('strong', '', 'النسخ الاحتياطي واستعادة الإعدادات'));
 
@@ -1211,29 +1508,248 @@
     });
     backupBox.appendChild(exportDataBtn);
 
-    var resetConfirm = false;
     var restoreDefaultsBtn = el('button', 'btn btn-danger', 'استعادة الإعدادات الافتراضية للحاسبة');
     restoreDefaultsBtn.type = 'button';
+
+    var confirmResetBox = el('div', 'confirm-auth-box is-hidden');
+    confirmResetBox.appendChild(
+      el(
+        'strong',
+        '',
+        'تأكيد استعادة الإعدادات الافتراضية (سيتم حفظ نسخة من الإعدادات الحالية قبل الاستعادة)'
+      )
+    );
+    var confirmResetPassField = makePasswordField(
+      'أدخل كلمة مرور حسابك الحالي للتأكيد',
+      'current-password'
+    );
+    var confirmResetErr = el('p', 'field-error is-hidden');
+    var confirmResetActions = el('div', 'admin-toolbar');
+    var confirmExecuteResetBtn = el('button', 'btn btn-danger', 'تأكيد وتنفيذ الاستعادة');
+    confirmExecuteResetBtn.type = 'button';
+    var cancelResetBtn = el('button', 'btn btn-secondary', 'إلغاء');
+    cancelResetBtn.type = 'button';
+
+    confirmResetActions.appendChild(confirmExecuteResetBtn);
+    confirmResetActions.appendChild(cancelResetBtn);
+    confirmResetBox.appendChild(
+      makeFieldGroup('كلمة مرور الأدمن الحالي', confirmResetPassField.wrap)
+    );
+    confirmResetBox.appendChild(confirmResetErr);
+    confirmResetBox.appendChild(confirmResetActions);
+
     restoreDefaultsBtn.addEventListener('click', function () {
-      if (!resetConfirm) {
-        resetConfirm = true;
-        restoreDefaultsBtn.textContent = 'اضغط مرة أخرى لتأكيد استعادة الافتراضي';
+      confirmResetErr.classList.add('is-hidden');
+      confirmResetPassField.input.value = '';
+      confirmResetBox.classList.remove('is-hidden');
+    });
+
+    cancelResetBtn.addEventListener('click', function () {
+      confirmResetPassField.input.value = '';
+      confirmResetErr.classList.add('is-hidden');
+      confirmResetBox.classList.add('is-hidden');
+    });
+
+    confirmExecuteResetBtn.addEventListener('click', function () {
+      var pw = confirmResetPassField.input.value;
+      confirmResetErr.classList.add('is-hidden');
+      if (!pw) {
+        confirmResetErr.textContent = 'يرجى إدخال كلمة مرور حسابك الحالي للمتابعة.';
+        confirmResetErr.classList.remove('is-hidden');
         return;
       }
-      window.GRANTS_CONFIG_STORE.clearOverrides()
+      confirmExecuteResetBtn.disabled = true;
+      window.GRANTS_FIREBASE.reauthenticateCurrentUser(pw)
         .then(function () {
-          showInlineStatus(statusBox, 'تمت استعادة الإعدادات الافتراضية في قاعدة البيانات.', false);
+          return window.GRANTS_CONFIG_STORE.clearOverrides({
+            section: 'النسخ الاحتياطي',
+            summary: 'استعادة الإعدادات الافتراضية للحاسبة بعد التحقق بكلمة المرور',
+          });
+        })
+        .then(function () {
+          confirmExecuteResetBtn.disabled = false;
+          confirmResetPassField.input.value = '';
+          confirmResetBox.classList.add('is-hidden');
+          showInlineStatus(
+            statusBox,
+            'تم التحقق واستعادة الإعدادات الافتراضية مع حفظ نسخة احتياطية سابقة.',
+            false
+          );
           renderPortalView();
         })
         .catch(function (err) {
-          showInlineStatus(statusBox, 'تعذر الاستعادة: ' + (err.message || ''), true);
+          confirmExecuteResetBtn.disabled = false;
+          confirmResetErr.textContent =
+            (err && err.message) || 'كلمة المرور غير صحيحة، لم يتم تنفيذ الاستعادة.';
+          confirmResetErr.classList.remove('is-hidden');
         });
     });
+
     backupBox.appendChild(restoreDefaultsBtn);
+    backupBox.appendChild(confirmResetBox);
 
     card.appendChild(statusBox);
     card.appendChild(backupBox);
     return card;
+  }
+
+  function buildAuditAndSnapshotsTab() {
+    var wrap = el('div', 'admin-section');
+    var statusBox = el('div', 'admin-status is-hidden');
+
+    var toolbar = el('div', 'admin-toolbar');
+    var refreshBtn = el('button', 'btn btn-secondary', 'تحديث سجل التعديلات والنسخ');
+    refreshBtn.type = 'button';
+    toolbar.appendChild(refreshBtn);
+    wrap.appendChild(toolbar);
+    wrap.appendChild(statusBox);
+
+    var logsCard = el('div', 'admin-card');
+    logsCard.appendChild(el('h3', 'admin-card-title', 'سجل تعديلات الإدارة (من عدّل وماذا تم تعديله)'));
+    var logsBody = el('div', 'audit-log-list');
+    logsCard.appendChild(logsBody);
+
+    var snapshotsCard = el('div', 'admin-card');
+    snapshotsCard.appendChild(
+      el('h3', 'admin-card-title', 'النسخ الاحتياطية المحفوظة تلقائياً (لاستعادة أي بيانات محذوفة)')
+    );
+    snapshotsCard.appendChild(
+      el(
+        'p',
+        'field-hint',
+        'يتم حفظ نسخة كاملة من إعدادات الحاسبة تلقائياً قبل أي تعديل أو حذف أو استعادة، ويمكنك استرجاع أي نسخة بنقرة واحدة.'
+      )
+    );
+    var snapshotsBody = el('div', 'editor-list');
+    snapshotsCard.appendChild(snapshotsBody);
+
+    wrap.appendChild(logsCard);
+    wrap.appendChild(snapshotsCard);
+
+    function loadAuditAndSnapshots() {
+      clearNode(logsBody);
+      clearNode(snapshotsBody);
+      logsBody.appendChild(el('p', 'field-hint', 'جارٍ تحميل سجل التعديلات...'));
+      snapshotsBody.appendChild(el('p', 'field-hint', 'جارٍ تحميل النسخ الاحتياطية...'));
+
+      Promise.all([
+        window.GRANTS_FIREBASE.fetchAdminAuditLogs(),
+        window.GRANTS_FIREBASE.fetchConfigSnapshots(),
+      ])
+        .then(function (results) {
+          var logs = results[0] || [];
+          var snapshots = results[1] || [];
+
+          clearNode(logsBody);
+          if (!logs.length) {
+            logsBody.appendChild(el('p', 'field-hint', 'لا توجد تعديلات مسجلة في السجل حتى الآن.'));
+          } else {
+            logs.forEach(function (entry) {
+              var item = el('div', 'audit-log-item');
+              var top = el('div', 'audit-log-top');
+              top.appendChild(
+                el(
+                  'span',
+                  'audit-log-actor',
+                  'المسؤول: ' + (entry.actorUsername || 'غير محدد') + ' · القسم: ' + (entry.section || '')
+                )
+              );
+              top.appendChild(el('span', 'audit-log-meta tabular-nums', formatTimestamp(entry.createdAtIso)));
+              item.appendChild(top);
+              item.appendChild(el('p', 'audit-log-summary', entry.summary || ''));
+              logsBody.appendChild(item);
+            });
+          }
+
+          clearNode(snapshotsBody);
+          if (!snapshots.length) {
+            snapshotsBody.appendChild(
+              el('p', 'field-hint', 'تُحفظ النسخ التلقائية هنا عند أول تعديل أو حفظ في بوابة الإدارة.')
+            );
+          } else {
+            snapshots.forEach(function (snap) {
+              var row = el('div', 'snapshot-row');
+              var info = el('div', 'snapshot-info');
+              var cfg = snap.configData || {};
+              var instCount = Array.isArray(cfg.institutions) ? cfg.institutions.length : 0;
+              var condCount = Array.isArray(cfg.eligibilityConditions)
+                ? cfg.eligibilityConditions.length
+                : 0;
+              var distCount = countAllDistricts(cfg.regions);
+
+              info.appendChild(
+                el(
+                  'strong',
+                  'audit-log-actor',
+                  'نسخة محفوظة قبل تعديل: ' + (snap.section || '') + ' (' + formatTimestamp(snap.createdAtIso) + ')'
+                )
+              );
+              info.appendChild(
+                el(
+                  'span',
+                  'audit-log-meta',
+                  'بواسطة: ' + (snap.actorUsername || '') + ' · ' + (snap.summary || '')
+                )
+              );
+              info.appendChild(
+                el(
+                  'span',
+                  'audit-log-meta tabular-nums',
+                  'المؤسسات: ' + instCount + ' · الألوية: ' + distCount + ' · الشروط: ' + condCount
+                )
+              );
+
+              var confirmPending = false;
+              var restoreBtn = el('button', 'btn btn-secondary', 'استعادة هذه النسخة');
+              restoreBtn.type = 'button';
+              restoreBtn.addEventListener('click', function () {
+                if (!confirmPending) {
+                  confirmPending = true;
+                  restoreBtn.textContent = 'اضغط مرة أخرى للتأكيد واسترجاع النسخة';
+                  restoreBtn.className = 'btn btn-gold';
+                  return;
+                }
+                restoreBtn.disabled = true;
+                window.GRANTS_CONFIG_STORE.saveOverrides(snap.configData, {
+                  actionType: 'config_restore_snapshot',
+                  section: 'النسخ المحفوظة',
+                  summary:
+                    'استعادة نسخة محفوظة بتاريخ ' +
+                    formatTimestamp(snap.createdAtIso) +
+                    ' (' +
+                    (snap.section || '') +
+                    ')',
+                })
+                  .then(function () {
+                    showInlineStatus(
+                      statusBox,
+                      'تم استرجاع النسخة المحفوظة وتطبيقها على الحاسبة بنجاح.',
+                      false
+                    );
+                    loadAuditAndSnapshots();
+                  })
+                  .catch(function (err) {
+                    restoreBtn.disabled = false;
+                    showInlineStatus(statusBox, 'تعذر الاسترجاع: ' + (err.message || ''), true);
+                  });
+              });
+
+              row.appendChild(info);
+              row.appendChild(restoreBtn);
+              snapshotsBody.appendChild(row);
+            });
+          }
+        })
+        .catch(function (err) {
+          clearNode(logsBody);
+          clearNode(snapshotsBody);
+          logsBody.appendChild(el('p', 'field-error', 'تعذر تحميل السجل: ' + (err.message || '')));
+        });
+    }
+
+    refreshBtn.addEventListener('click', loadAuditAndSnapshots);
+    loadAuditAndSnapshots();
+    return wrap;
   }
 
   function renderAuthScreen() {
@@ -1289,17 +1805,11 @@
       var setupUserIn = el('input', 'field-control');
       setupUserIn.type = 'text';
       setupUserIn.autocomplete = 'username';
-      setupUserIn.placeholder = 'مثال: lajneh_super';
+      setupUserIn.autocapitalize = 'none';
+      setupUserIn.placeholder = 'أدخل اسم المستخدم';
 
-      var setupPassIn = el('input', 'field-control');
-      setupPassIn.type = 'password';
-      setupPassIn.autocomplete = 'new-password';
-      setupPassIn.placeholder = '8 أحرف أو أرقام على الأقل';
-
-      var setupPassConfirmIn = el('input', 'field-control');
-      setupPassConfirmIn.type = 'password';
-      setupPassConfirmIn.autocomplete = 'new-password';
-      setupPassConfirmIn.placeholder = 'أعد إدخال كلمة المرور';
+      var setupPassField = makePasswordField('أدخل كلمة المرور', 'new-password');
+      var setupPassConfirmField = makePasswordField('أعد إدخال كلمة المرور', 'new-password');
 
       var setupErr = el('p', 'field-error is-hidden');
       var setupBtn = el('button', 'btn btn-primary', 'إنشاء حساب السوبر أدمن والدخول');
@@ -1313,11 +1823,11 @@
         makeFieldGroup(
           'اسم مستخدم السوبر أدمن',
           setupUserIn,
-          'أحرف إنجليزية وأرقام أو (. _ -) بدون مسافات.'
+          'أحرف إنجليزية وأرقام أو (. _ -) بدون مسافات (3 خانات فأكثر).'
         )
       );
-      setupForm.appendChild(makeFieldGroup('كلمة المرور', setupPassIn));
-      setupForm.appendChild(makeFieldGroup('تأكيد كلمة المرور', setupPassConfirmIn));
+      setupForm.appendChild(makeFieldGroup('كلمة المرور', setupPassField.wrap));
+      setupForm.appendChild(makeFieldGroup('تأكيد كلمة المرور', setupPassConfirmField.wrap));
       setupForm.appendChild(setupErr);
 
       var setupActions = el('div', 'admin-auth-actions');
@@ -1328,14 +1838,17 @@
       setupForm.addEventListener('submit', function (e) {
         e.preventDefault();
         setupErr.classList.add('is-hidden');
-        if (setupPassIn.value !== setupPassConfirmIn.value) {
+        if (setupPassField.input.value !== setupPassConfirmField.input.value) {
           setupErr.textContent = 'كلمتا المرور غير متطابقتين.';
           setupErr.classList.remove('is-hidden');
           return;
         }
         setupBtn.disabled = true;
         isBootstrappingNow = true;
-        window.GRANTS_FIREBASE.bootstrapFirstSuperAdmin(setupUserIn.value, setupPassIn.value)
+        window.GRANTS_FIREBASE.bootstrapFirstSuperAdmin(
+          setupUserIn.value,
+          setupPassField.input.value
+        )
           .then(function (profile) {
             isBootstrappingNow = false;
             isBootstrapped = true;
@@ -1373,12 +1886,10 @@
     var userIn = el('input', 'field-control');
     userIn.type = 'text';
     userIn.autocomplete = 'username';
-    userIn.placeholder = 'اسم المستخدم';
+    userIn.autocapitalize = 'none';
+    userIn.placeholder = 'أدخل اسم المستخدم';
 
-    var passIn = el('input', 'field-control');
-    passIn.type = 'password';
-    passIn.autocomplete = 'current-password';
-    passIn.placeholder = 'كلمة المرور';
+    var passField = makePasswordField('أدخل كلمة المرور', 'current-password');
 
     var loginErr = el('p', 'field-error is-hidden');
     var loginBtn = el('button', 'btn btn-primary', 'تسجيل الدخول');
@@ -1389,7 +1900,7 @@
     backLinkBtn.addEventListener('click', exitToPublicCalculator);
 
     loginForm.appendChild(makeFieldGroup('اسم المستخدم', userIn));
-    loginForm.appendChild(makeFieldGroup('كلمة المرور', passIn));
+    loginForm.appendChild(makeFieldGroup('كلمة المرور', passField.wrap));
     loginForm.appendChild(loginErr);
 
     var loginActions = el('div', 'admin-auth-actions');
@@ -1401,11 +1912,13 @@
       e.preventDefault();
       loginErr.classList.add('is-hidden');
       loginBtn.disabled = true;
-      window.GRANTS_FIREBASE.signInWithUsernamePassword(userIn.value, passIn.value).catch(function (err) {
-        loginBtn.disabled = false;
-        loginErr.textContent = window.GRANTS_FIREBASE.formatAuthErrorArabic(err);
-        loginErr.classList.remove('is-hidden');
-      });
+      window.GRANTS_FIREBASE.signInWithUsernamePassword(userIn.value, passField.input.value).catch(
+        function (err) {
+          loginBtn.disabled = false;
+          loginErr.textContent = window.GRANTS_FIREBASE.formatAuthErrorArabic(err);
+          loginErr.classList.remove('is-hidden');
+        }
+      );
     });
 
     card.appendChild(loginForm);
@@ -1474,6 +1987,7 @@
         { id: 'scoring', label: 'المعادلات والنقاط' },
         { id: 'institutions', label: 'المؤسسات والفروع' },
         { id: 'conditions', label: 'الشروط والألوية' },
+        { id: 'audit', label: 'سجل التعديلات والنسخ' },
         { id: 'staff', label: 'الحسابات والنسخ الاحتياطي' },
       ];
 
@@ -1502,6 +2016,8 @@
         main.appendChild(buildInstitutionsEditorTab());
       } else if (activeTab === 'conditions') {
         main.appendChild(buildConditionsAndRegionsTab());
+      } else if (activeTab === 'audit') {
+        main.appendChild(buildAuditAndSnapshotsTab());
       } else if (activeTab === 'staff') {
         main.appendChild(buildStaffAndBackupTab());
       }
@@ -1591,6 +2107,55 @@
     bootstrapChecked = true;
   }
 
+  function initSecretLogoGesture() {
+    var engLogo = document.getElementById('partner-logo-eng');
+    var tasharakLogo = document.getElementById('partner-logo-tasharak');
+    if (!engLogo || !tasharakLogo) {
+      return;
+    }
+
+    var seqStep = 0; // 0 -> eng(1) -> eng(2) -> tasharak(3) -> tasharak(open)
+    var lastTapTime = 0;
+    var TIMEOUT_MS = 3500;
+
+    function handleGestureTap(which) {
+      var now = Date.now();
+      if (now - lastTapTime > TIMEOUT_MS) {
+        seqStep = 0;
+      }
+      lastTapTime = now;
+
+      if (which === 'eng') {
+        if (seqStep === 0) seqStep = 1;
+        else if (seqStep === 1) seqStep = 2;
+        else if (seqStep === 2) seqStep = 2;
+        else seqStep = 1;
+      } else if (which === 'tasharak') {
+        if (seqStep === 2) seqStep = 3;
+        else if (seqStep === 3) {
+          seqStep = 0;
+          window.location.hash = PORTAL_HASH;
+          syncPortalVisibility();
+          try {
+            window.scrollTo({ top: 0, behavior: 'auto' });
+          } catch (e) {
+            window.scrollTo(0, 0);
+          }
+        } else {
+          seqStep = 0;
+        }
+      }
+    }
+
+    engLogo.addEventListener('click', function () {
+      handleGestureTap('eng');
+    });
+    tasharakLogo.addEventListener('click', function () {
+      handleGestureTap('tasharak');
+    });
+  }
+
+  initSecretLogoGesture();
   window.addEventListener('hashchange', syncPortalVisibility);
   syncPortalVisibility();
 })();

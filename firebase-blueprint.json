@@ -195,6 +195,98 @@
         }
       },
       "required": ["initialized", "superAdminUid", "createdAt"]
+    },
+    "AdminAuditLog": {
+      "title": "AdminAuditLog",
+      "description": "Immutable audit log entry recording who modified admin settings or accounts and what changed.",
+      "type": "object",
+      "properties": {
+        "logId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorUsername": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64
+        },
+        "actionType": {
+          "type": "string",
+          "enum": [
+            "config_update",
+            "config_restore_snapshot",
+            "config_reset_defaults",
+            "staff_create",
+            "staff_role_update",
+            "staff_revoke",
+            "password_change",
+            "analytics_clear"
+          ]
+        },
+        "section": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "snapshotId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["logId", "actorUid", "actorUsername", "actionType", "section", "summary", "createdAt"]
+    },
+    "ConfigSnapshot": {
+      "title": "ConfigSnapshot",
+      "description": "Saved calculator configuration backup snapshot created automatically before edits or resets.",
+      "type": "object",
+      "properties": {
+        "snapshotId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorUsername": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64
+        },
+        "section": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "configData": {
+          "type": "object",
+          "description": "Full calculator configuration backup payload"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["snapshotId", "actorUid", "actorUsername", "section", "summary", "configData", "createdAt"]
     }
   },
   "firestore": {
@@ -213,6 +305,14 @@
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminUser" },
       "description": "Staff role documents keyed by Firebase Auth UID."
+    },
+    "/admin_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminAuditLog" },
+      "description": "Immutable log of all Super Admin edits, restorations, and account management actions."
+    },
+    "/config_snapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/ConfigSnapshot" },
+      "description": "Immutable backup snapshots of calculator configuration saved prior to each modification."
     }
   }
 }

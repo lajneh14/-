@@ -44,6 +44,43 @@ service cloud.firestore {
     }
 
     // 3. Entity Validation Blueprints
+    function isValidConfigPayloadMap(data) {
+      return data is map
+        && data.keys().hasAll([
+          'meta',
+          'foreignIncompleteMessage',
+          'regions',
+          'institutions',
+          'scoring',
+          'eligibilityConditions'
+        ])
+        && data.keys().hasOnly([
+          'meta',
+          'foreignGeoPoints',
+          'foreignIncompleteMessage',
+          'regions',
+          'institutions',
+          'scoring',
+          'eligibilityConditions'
+        ])
+        && data.meta is map
+        && (!('foreignGeoPoints' in data) || data.foreignGeoPoints == null || data.foreignGeoPoints is number)
+        && data.foreignIncompleteMessage is string
+        && data.foreignIncompleteMessage.size() <= 300
+        && data.regions is list
+        && data.regions.size() >= 1
+        && data.regions.size() <= 10
+        && data.regions[0] is map
+        && data.institutions is list
+        && data.institutions.size() >= 1
+        && data.institutions.size() <= 100
+        && data.institutions[0] is map
+        && data.scoring is map
+        && data.eligibilityConditions is list
+        && data.eligibilityConditions.size() <= 40
+        && (data.eligibilityConditions.size() == 0 || data.eligibilityConditions[0] is string);
+    }
+
     function isValidCalculatorConfig(data) {
       return data.keys().hasAll([
           'meta',
@@ -160,6 +197,89 @@ service cloud.firestore {
         && data.createdAt == request.time;
     }
 
+    function isValidAuditLog(data, docId) {
+      return data.keys().hasAll([
+          'logId',
+          'actorUid',
+          'actorUsername',
+          'actionType',
+          'section',
+          'summary',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'logId',
+          'actorUid',
+          'actorUsername',
+          'actionType',
+          'section',
+          'summary',
+          'snapshotId',
+          'createdAt'
+        ])
+        && isValidId(data.logId)
+        && data.logId == docId
+        && isValidId(data.actorUid)
+        && data.actorUid == request.auth.uid
+        && data.actorUsername is string
+        && data.actorUsername.size() >= 3
+        && data.actorUsername.size() <= 64
+        && data.actionType in [
+          'config_update',
+          'config_restore_snapshot',
+          'config_reset_defaults',
+          'staff_create',
+          'staff_role_update',
+          'staff_revoke',
+          'password_change',
+          'analytics_clear'
+        ]
+        && data.section is string
+        && data.section.size() >= 1
+        && data.section.size() <= 120
+        && data.summary is string
+        && data.summary.size() >= 1
+        && data.summary.size() <= 600
+        && (!('snapshotId' in data) || isValidId(data.snapshotId))
+        && data.createdAt == request.time;
+    }
+
+    function isValidConfigSnapshot(data, docId) {
+      return data.keys().hasAll([
+          'snapshotId',
+          'actorUid',
+          'actorUsername',
+          'section',
+          'summary',
+          'configData',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'snapshotId',
+          'actorUid',
+          'actorUsername',
+          'section',
+          'summary',
+          'configData',
+          'createdAt'
+        ])
+        && isValidId(data.snapshotId)
+        && data.snapshotId == docId
+        && isValidId(data.actorUid)
+        && data.actorUid == request.auth.uid
+        && data.actorUsername is string
+        && data.actorUsername.size() >= 3
+        && data.actorUsername.size() <= 64
+        && data.section is string
+        && data.section.size() >= 1
+        && data.section.size() <= 120
+        && data.summary is string
+        && data.summary.size() >= 1
+        && data.summary.size() <= 400
+        && isValidConfigPayloadMap(data.configData)
+        && data.createdAt == request.time;
+    }
+
     // 4. Collection Rules
     match /test/{docId} {
       allow get: if docId == 'connection';
@@ -238,6 +358,20 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt']);
       allow delete: if isSuperAdmin() && isValidId(uid) && uid != request.auth.uid;
+    }
+
+    match /admin_audit_logs/{logId} {
+      allow get: if isSuperAdmin() && isValidId(logId);
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin() && isValidId(logId) && isValidAuditLog(incoming(), logId);
+      allow update, delete: if false;
+    }
+
+    match /config_snapshots/{snapshotId} {
+      allow get: if isSuperAdmin() && isValidId(snapshotId);
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin() && isValidId(snapshotId) && isValidConfigSnapshot(incoming(), snapshotId);
+      allow update, delete: if false;
     }
   }
 }

@@ -5,6 +5,8 @@ import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   updatePassword,
+  EmailAuthProvider,
+  reauthenticateWithCredential,
   signOut,
 } from 'firebase/auth';
 import {
@@ -136,6 +138,27 @@ export function formatAuthErrorArabic(err) {
     return 'يرجى تسجيل الخروج وإعادة الدخول قبل تغيير كلمة المرور.';
   }
   return err && err.message ? err.message : 'حدث خطأ غير متوقع أثناء المصادقة.';
+}
+
+export async function reauthenticateCurrentUser(password) {
+  var user = auth.currentUser;
+  if (!user || !user.email) {
+    throw new Error('يرجى تسجيل الدخول أولاً.');
+  }
+  if (typeof password !== 'string' || password.length === 0) {
+    throw new Error('يرجى إدخال كلمة مرور حسابك الحالي.');
+  }
+  try {
+    var credential = EmailAuthProvider.credential(user.email, password);
+    await reauthenticateWithCredential(user, credential);
+    return true;
+  } catch (error) {
+    var code = error && error.code ? error.code : '';
+    if (code === 'auth/invalid-credential' || code === 'auth/wrong-password') {
+      throw new Error('كلمة المرور غير صحيحة.');
+    }
+    throw new Error(formatAuthErrorArabic(error));
+  }
 }
 
 export async function isSystemBootstrapped() {
@@ -324,14 +347,9 @@ export async function loadRemoteCalculatorConfig() {
   }
 }
 
-export async function saveRemoteCalculatorConfig(configData) {
-  var user = auth.currentUser;
-  if (!user) {
-    throw new Error('Authentication required');
-  }
-  var path = 'config/calculator';
-  var payload = {
-    meta: configData.meta,
+function buildCleanConfigPayload(configData) {
+  return {
+    meta: configData.meta || {},
     foreignGeoPoints:
       typeof configData.foreignGeoPoints === 'number' ? configData.foreignGeoPoints : null,
     foreignIncompleteMessage: String(configData.foreignIncompleteMessage || '').slice(0, 300),
@@ -339,18 +357,145 @@ export async function saveRemoteCalculatorConfig(configData) {
     institutions: Array.isArray(configData.institutions)
       ? configData.institutions.slice(0, 100)
       : [],
-    scoring: configData.scoring,
+    scoring: configData.scoring || {},
     eligibilityConditions: Array.isArray(configData.eligibilityConditions)
       ? configData.eligibilityConditions.slice(0, 40)
       : [],
+  };
+}
+
+function getActorUsername(user) {
+  var raw = user && user.email ? user.email.split('@')[0] : 'admin';
+  var clean = String(raw || 'admin').slice(0, 64);
+  return clean.length >= 3 ? clean : 'admin_user';
+}
+
+export async function saveRemoteCalculatorConfig(configData) {
+  var user = auth.currentUser;
+  if (!user) {
+    throw new Error('Authentication required');
+  }
+  var path = 'config/calculator';
+  var payload = Object.assign(buildCleanConfigPayload(configData), {
     updatedByUid: user.uid,
     updatedAt: serverTimestamp(),
-  };
+  });
 
   try {
     await setDoc(doc(db, 'config', 'calculator'), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveConfigWithSnapshotAndAudit(opts) {
+  var user = auth.currentUser;
+  if (!user) {
+    throw new Error('Authentication required');
+  }
+  var actorUsername = getActorUsername(user);
+  var snapshotId = generateDocId('snap');
+  var logId = generateDocId('log');
+  var section = String((opts && opts.section) || 'إعدادات الحاسبة').slice(0, 120);
+  var summary = String((opts && opts.summary) || 'تعديل إعدادات الحاسبة').slice(0, 600);
+  var actionType = (opts && opts.actionType) || 'config_update';
+
+  var prevPayload = buildCleanConfigPayload(opts.previousConfig || opts.nextConfig);
+  var nextPayload = Object.assign(buildCleanConfigPayload(opts.nextConfig), {
+    updatedByUid: user.uid,
+    updatedAt: serverTimestamp(),
+  });
+
+  var batch = writeBatch(db);
+  batch.set(doc(db, 'config_snapshots', snapshotId), {
+    snapshotId: snapshotId,
+    actorUid: user.uid,
+    actorUsername: actorUsername,
+    section: section,
+    summary: summary.slice(0, 400),
+    configData: prevPayload,
+    createdAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'config', 'calculator'), nextPayload);
+  batch.set(doc(db, 'admin_audit_logs', logId), {
+    logId: logId,
+    actorUid: user.uid,
+    actorUsername: actorUsername,
+    actionType: actionType,
+    section: section,
+    summary: summary,
+    snapshotId: snapshotId,
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return { snapshotId: snapshotId, logId: logId };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'config/calculator');
+  }
+}
+
+export async function recordAdminAuditLog(opts) {
+  var user = auth.currentUser;
+  if (!user) {
+    return null;
+  }
+  var logId = generateDocId('log');
+  var path = 'admin_audit_logs/' + logId;
+  var payload = {
+    logId: logId,
+    actorUid: user.uid,
+    actorUsername: getActorUsername(user),
+    actionType: (opts && opts.actionType) || 'config_update',
+    section: String((opts && opts.section) || 'الإدارة').slice(0, 120),
+    summary: String((opts && opts.summary) || 'إجراء إداري').slice(0, 600),
+    createdAt: serverTimestamp(),
+  };
+  if (opts && opts.snapshotId) {
+    payload.snapshotId = String(opts.snapshotId).slice(0, 128);
+  }
+  try {
+    await setDoc(doc(db, 'admin_audit_logs', logId), payload);
+    return logId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function fetchAdminAuditLogs() {
+  var path = 'admin_audit_logs';
+  try {
+    var q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(60));
+    var snap = await getDocs(q);
+    return snap.docs.map(function (d) {
+      var data = d.data();
+      var tsIso =
+        data.createdAt && typeof data.createdAt.toDate === 'function'
+          ? data.createdAt.toDate().toISOString()
+          : new Date().toISOString();
+      return Object.assign({}, data, { createdAtIso: tsIso });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchConfigSnapshots() {
+  var path = 'config_snapshots';
+  try {
+    var q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(25));
+    var snap = await getDocs(q);
+    return snap.docs.map(function (d) {
+      var data = d.data();
+      var tsIso =
+        data.createdAt && typeof data.createdAt.toDate === 'function'
+          ? data.createdAt.toDate().toISOString()
+          : new Date().toISOString();
+      return Object.assign({}, data, { createdAtIso: tsIso });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
   }
 }
 
@@ -578,6 +723,7 @@ if (typeof window !== 'undefined') {
     OperationType: OperationType,
     handleFirestoreError: handleFirestoreError,
     formatAuthErrorArabic: formatAuthErrorArabic,
+    reauthenticateCurrentUser: reauthenticateCurrentUser,
     isSystemBootstrapped: isSystemBootstrapped,
     bootstrapFirstSuperAdmin: bootstrapFirstSuperAdmin,
     signInWithUsernamePassword: signInWithUsernamePassword,
@@ -591,6 +737,10 @@ if (typeof window !== 'undefined') {
     revokeStaffMember: revokeStaffMember,
     loadRemoteCalculatorConfig: loadRemoteCalculatorConfig,
     saveRemoteCalculatorConfig: saveRemoteCalculatorConfig,
+    saveConfigWithSnapshotAndAudit: saveConfigWithSnapshotAndAudit,
+    recordAdminAuditLog: recordAdminAuditLog,
+    fetchAdminAuditLogs: fetchAdminAuditLogs,
+    fetchConfigSnapshots: fetchConfigSnapshots,
     recordAnalyticsEvent: recordAnalyticsEvent,
     fetchAdminAnalytics: fetchAdminAnalytics,
     clearRemoteAnalyticsBatch: clearRemoteAnalyticsBatch,
