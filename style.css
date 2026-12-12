@@ -1767,5 +1767,28 @@ select.field-control {
   }
 }
 
+.analytics-filter-card {
+  gap: 10px;
+}
+
+.analytics-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.analytics-date-inputs {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+  align-items: end;
+}
+
+@media (min-width: 640px) {
+  .analytics-date-inputs {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  }
+}
+
 
 

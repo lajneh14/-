@@ -31,7 +31,7 @@ service cloud.firestore {
 
     function isRootAdmin() {
       return isAuthenticatedStaffAccount()
-        && exists(/databases/$(database)/documents/root_admins/$(request.auth.uid));
+        && exists(/databases/$(database)/documents/root_admins_v2/$(request.auth.uid));
     }
 
     function isEmergencySessionValid() {
@@ -217,7 +217,7 @@ service cloud.firestore {
         && (!('totalScore' in data) || data.totalScore is number)
         && (!('baseScore' in data) || data.baseScore is number)
         && (!('isGeoMissing' in data) || data.isGeoMissing is bool)
-        && data.createdAt == request.time;
+        && data.createdAt is timestamp;
     }
 
     function isValidAdminUser(data) {
@@ -344,9 +344,7 @@ service cloud.firestore {
       return data.keys().hasAll([
           'logId',
           'stage',
-          'latitude',
-          'longitude',
-          'accuracyMeters',
+          'locationStatus',
           'deviceCategory',
           'deviceLabel',
           'browserName',
@@ -357,6 +355,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'logId',
           'stage',
+          'locationStatus',
           'latitude',
           'longitude',
           'accuracyMeters',
@@ -373,14 +372,10 @@ service cloud.firestore {
         && isValidId(data.logId)
         && data.logId == docId
         && data.stage in ['gate_verified', 'authenticated_entry']
-        && data.latitude is number
-        && data.latitude >= -90
-        && data.latitude <= 90
-        && data.longitude is number
-        && data.longitude >= -180
-        && data.longitude <= 180
-        && data.accuracyMeters is number
-        && data.accuracyMeters >= 0
+        && data.locationStatus in ['granted', 'denied', 'unavailable', 'skipped']
+        && (!('latitude' in data) || data.latitude == null || (data.latitude is number && data.latitude >= -90 && data.latitude <= 90))
+        && (!('longitude' in data) || data.longitude == null || (data.longitude is number && data.longitude >= -180 && data.longitude <= 180))
+        && (!('accuracyMeters' in data) || data.accuracyMeters == null || (data.accuracyMeters is number && data.accuracyMeters >= 0))
         && data.deviceCategory in ['mobile', 'tablet', 'desktop']
         && data.deviceLabel is string
         && data.deviceLabel.size() >= 1
@@ -450,13 +445,64 @@ service cloud.firestore {
         && data.createdAt == request.time;
     }
 
+    function isValidAnalyticsSnapshot(data, docId) {
+      return data.keys().hasAll([
+          'snapshotId',
+          'actorUid',
+          'actorUsername',
+          'reason',
+          'periodStartIso',
+          'periodEndIso',
+          'eventCount',
+          'summary',
+          'eventsBackup',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'snapshotId',
+          'actorUid',
+          'actorUsername',
+          'reason',
+          'periodStartIso',
+          'periodEndIso',
+          'eventCount',
+          'summary',
+          'eventsBackup',
+          'createdAt'
+        ])
+        && isValidId(data.snapshotId)
+        && data.snapshotId == docId
+        && isValidId(data.actorUid)
+        && data.actorUid == request.auth.uid
+        && data.actorUsername is string
+        && data.actorUsername.size() >= 3
+        && data.actorUsername.size() <= 64
+        && data.reason is string
+        && data.reason.size() >= 1
+        && data.reason.size() <= 300
+        && data.periodStartIso is string
+        && data.periodStartIso.size() >= 1
+        && data.periodStartIso.size() <= 64
+        && data.periodEndIso is string
+        && data.periodEndIso.size() >= 1
+        && data.periodEndIso.size() <= 64
+        && data.eventCount is int
+        && data.eventCount >= 0
+        && data.eventCount <= 250
+        && data.summary is map
+        && data.eventsBackup is list
+        && data.eventsBackup.size() <= 250
+        && (data.eventsBackup.size() == 0 || data.eventsBackup[0] is map)
+        && data.createdAt == request.time;
+    }
+
     // 4. Collection Rules
     match /test/{docId} {
       allow get: if docId == 'connection';
       allow list, write: if false;
     }
 
-    match /root_admins/{uid} {
+    match /root_admins_v2/{uid} {
       allow get: if isAuthenticatedStaffAccount() && isValidId(uid) && request.auth.uid == uid;
       allow list: if false;
       allow create: if isAuthenticatedStaffAccount()
@@ -464,10 +510,11 @@ service cloud.firestore {
         && uid == request.auth.uid
         && isValidRootAdminUser(incoming())
         && incoming().uid == uid
-        && !exists(/databases/$(database)/documents/system_meta/root_bootstrap)
-        && existsAfter(/databases/$(database)/documents/system_meta/root_bootstrap)
-        && getAfter(/databases/$(database)/documents/system_meta/root_bootstrap).data.rootUid == request.auth.uid;
-      allow update, delete: if false;
+        && !exists(/databases/$(database)/documents/system_meta/root_bootstrap_v2)
+        && existsAfter(/databases/$(database)/documents/system_meta/root_bootstrap_v2)
+        && getAfter(/databases/$(database)/documents/system_meta/root_bootstrap_v2).data.rootUid == request.auth.uid;
+      allow update: if false;
+      allow delete: if isRootAdmin() && isValidId(uid) && uid == request.auth.uid;
     }
 
     match /root_audit_logs/{logId} {
@@ -477,8 +524,15 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    match /analytics_snapshots/{snapshotId} {
+      allow get: if isRootAdmin() && isValidId(snapshotId);
+      allow list: if isRootAdmin();
+      allow create: if isSuperAdmin() && isValidId(snapshotId) && isValidAnalyticsSnapshot(incoming(), snapshotId);
+      allow update, delete: if false;
+    }
+
     match /system_meta/{docId} {
-      allow get: if isValidId(docId) && docId in ['bootstrap', 'root_bootstrap', 'emergency_state'];
+      allow get: if isValidId(docId) && docId in ['bootstrap', 'root_bootstrap_v2', 'emergency_state'];
       allow list: if false;
       allow create: if (
           isAuthenticatedStaffAccount()
@@ -493,11 +547,11 @@ service cloud.firestore {
         || (
           isAuthenticatedStaffAccount()
           && isValidId(docId)
-          && docId == 'root_bootstrap'
-          && !exists(/databases/$(database)/documents/system_meta/root_bootstrap)
+          && docId == 'root_bootstrap_v2'
+          && !exists(/databases/$(database)/documents/system_meta/root_bootstrap_v2)
           && isValidRootBootstrapDoc(incoming())
           && incoming().rootUid == request.auth.uid
-          && existsAfter(/databases/$(database)/documents/root_admins/$(request.auth.uid))
+          && existsAfter(/databases/$(database)/documents/root_admins_v2/$(request.auth.uid))
         )
         || (
           isRootAdmin()
@@ -509,7 +563,7 @@ service cloud.firestore {
         && isValidId(docId)
         && docId == 'emergency_state'
         && isValidEmergencyState(incoming());
-      allow delete: if false;
+      allow delete: if isRootAdmin() && isValidId(docId) && docId == 'root_bootstrap_v2';
     }
 
     match /config/{configId} {
@@ -543,7 +597,12 @@ service cloud.firestore {
     match /analytics_events/{eventId} {
       allow get: if isAdmin() && isValidId(eventId);
       allow list: if isAdmin();
-      allow create: if isValidId(eventId) && isValidAnalyticsEvent(incoming());
+      allow create: if isValidId(eventId)
+        && isValidAnalyticsEvent(incoming())
+        && (
+          incoming().createdAt == request.time
+          || (isRootAdmin() && incoming().createdAt is timestamp)
+        );
       allow update: if false;
       allow delete: if isSuperAdmin() && isValidId(eventId);
     }

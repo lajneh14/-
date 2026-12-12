@@ -24,6 +24,7 @@
   var currentUsername = '';
   var activeTab = 'analytics';
   var selectedInstIndex = 0;
+  var analyticsRange = { preset: 'all', fromDate: '', toDate: '' };
 
   var GATE_TELEMETRY_KEY = 'gc_admin_gate_telemetry_v1';
   var AUTH_LOGGED_KEY = 'gc_admin_auth_logged_v1';
@@ -157,10 +158,11 @@
       var parsed = JSON.parse(raw);
       if (
         parsed &&
-        typeof parsed.latitude === 'number' &&
-        typeof parsed.longitude === 'number' &&
-        Number.isFinite(parsed.latitude) &&
-        Number.isFinite(parsed.longitude)
+        (parsed.verified === true ||
+          (typeof parsed.latitude === 'number' &&
+            typeof parsed.longitude === 'number' &&
+            Number.isFinite(parsed.latitude) &&
+            Number.isFinite(parsed.longitude)))
       ) {
         return parsed;
       }
@@ -567,6 +569,8 @@
   function renderAnalyticsContent(targetContainer, stats, isSuperAdmin) {
     clearNode(targetContainer);
 
+    var statusNotice = el('div', 'admin-status is-hidden');
+
     var toolbar = el('div', 'admin-toolbar');
     var refreshBtn = el('button', 'btn btn-secondary', 'تحديث التحليلات');
     refreshBtn.type = 'button';
@@ -593,33 +597,138 @@
       });
       toolbar.appendChild(exportStatsBtn);
 
+      if (
+        currentRole === 'root_admin' &&
+        window.GRANTS_FIREBASE &&
+        typeof window.GRANTS_FIREBASE.saveManualAnalyticsSnapshot === 'function'
+      ) {
+        var saveSnapNowBtn = el('button', 'btn btn-gold', 'حفظ نسخة احتياطية للتحليلات الآن');
+        saveSnapNowBtn.type = 'button';
+        saveSnapNowBtn.addEventListener('click', function () {
+          saveSnapNowBtn.disabled = true;
+          window.GRANTS_FIREBASE.saveManualAnalyticsSnapshot(
+            'نسخة احتياطية يدوية للتحليلات (' + (stats.periodLabel || 'منذ الإطلاق') + ')',
+            true
+          )
+            .then(function () {
+              saveSnapNowBtn.disabled = false;
+              showInlineStatus(
+                statusNotice,
+                'تم حفظ نسخة احتياطية للتحليلات بتفاصيلها وفترتها في تبويب السجلات والنسخ.',
+                false
+              );
+            })
+            .catch(function (err) {
+              saveSnapNowBtn.disabled = false;
+              showInlineStatus(
+                statusNotice,
+                'تعذر حفظ النسخة: ' + formatFriendlySaveError(err),
+                true
+              );
+            });
+        });
+        toolbar.appendChild(saveSnapNowBtn);
+      }
+
       var resetConfirmPending = false;
       var resetStatsBtn = el('button', 'btn btn-danger', 'مسح دفعة من سجل التحليلات');
       resetStatsBtn.type = 'button';
       resetStatsBtn.addEventListener('click', function () {
         if (!resetConfirmPending) {
           resetConfirmPending = true;
-          resetStatsBtn.textContent = 'اضغط مرة أخرى لتأكيد الحذف (حتى 200 سجل)';
+          resetStatsBtn.textContent = 'اضغط مرة أخرى لتأكيد الحذف (مع حفظ نسخة للمالك)';
           return;
         }
         resetStatsBtn.disabled = true;
-        window.GRANTS_FIREBASE.clearRemoteAnalyticsBatch()
-          .then(function (deletedCount) {
+        window.GRANTS_FIREBASE.clearRemoteAnalyticsBatch(currentRole === 'root_admin')
+          .then(function (res) {
+            var deletedCount =
+              typeof res === 'number' ? res : res && typeof res.deletedCount === 'number' ? res.deletedCount : 0;
             logAdminAction(
               'analytics_clear',
               'التحليلات العامة',
-              'مسح دفعة من سجل التحليلات (' + (deletedCount || 0) + ' سجل)'
+              'مسح دفعة من سجل التحليلات (' + deletedCount + ' سجل) مع أرشفة نسخة احتياطية تلقائية'
             );
             renderPortalView();
           })
           .catch(function (err) {
             resetStatsBtn.disabled = false;
-            resetStatsBtn.textContent = 'تعذر الحذف: ' + (err.message || '');
+            resetConfirmPending = false;
+            resetStatsBtn.textContent = 'مسح دفعة من سجل التحليلات';
+            showInlineStatus(
+              statusNotice,
+              'تعذر المسح: ' + formatFriendlySaveError(err),
+              true
+            );
           });
       });
       toolbar.appendChild(resetStatsBtn);
     }
     targetContainer.appendChild(toolbar);
+    targetContainer.appendChild(statusNotice);
+
+    // شريط تصفية فترة التحليلات
+    var filterCard = el('div', 'admin-card analytics-filter-card');
+    var filterRow = el('div', 'analytics-filter-bar');
+    var presets = [
+      { id: 'all', label: 'منذ الإطلاق' },
+      { id: 'week', label: 'آخر أسبوع' },
+      { id: 'month', label: 'آخر شهر' },
+      { id: 'custom', label: 'من تاريخ إلى تاريخ' },
+    ];
+    presets.forEach(function (p) {
+      var btn = el(
+        'button',
+        analyticsRange.preset === p.id ? 'admin-tab is-active' : 'admin-tab',
+        p.label
+      );
+      btn.type = 'button';
+      btn.addEventListener('click', function () {
+        analyticsRange.preset = p.id;
+        if (p.id !== 'custom') {
+          renderPortalView();
+        } else {
+          renderAnalyticsContent(targetContainer, stats, isSuperAdmin);
+        }
+      });
+      filterRow.appendChild(btn);
+    });
+    filterCard.appendChild(filterRow);
+
+    if (analyticsRange.preset === 'custom') {
+      var dateRow = el('div', 'analytics-date-inputs');
+      var fromIn = el('input', 'field-control tabular-nums');
+      fromIn.type = 'date';
+      fromIn.value = analyticsRange.fromDate || '';
+      var toIn = el('input', 'field-control tabular-nums');
+      toIn.type = 'date';
+      toIn.value = analyticsRange.toDate || '';
+
+      var applyRangeBtn = el('button', 'btn btn-primary btn-compact', 'عرض إحصائيات الفترة');
+      applyRangeBtn.type = 'button';
+      applyRangeBtn.addEventListener('click', function () {
+        analyticsRange.fromDate = fromIn.value;
+        analyticsRange.toDate = toIn.value;
+        if (analyticsRange.fromDate && analyticsRange.toDate && analyticsRange.fromDate > analyticsRange.toDate) {
+          showInlineStatus(statusNotice, 'تاريخ البداية يجب أن يكون قبل أو يساوي تاريخ النهاية.', true);
+          return;
+        }
+        renderPortalView();
+      });
+
+      dateRow.appendChild(makeFieldGroup('من تاريخ', fromIn));
+      dateRow.appendChild(makeFieldGroup('إلى تاريخ', toIn));
+      dateRow.appendChild(applyRangeBtn);
+      filterCard.appendChild(dateRow);
+    }
+
+    var periodText = 'الفترة المعروضة: ' + (stats.periodLabel || 'منذ الإطلاق');
+    if (stats.periodStartIso && stats.periodEndIso && (stats.totalVisits > 0 || stats.successfulCalculations > 0)) {
+      periodText +=
+        ' (' + formatTimestamp(stats.periodStartIso) + ' ← ' + formatTimestamp(stats.periodEndIso) + ')';
+    }
+    filterCard.appendChild(el('p', 'field-hint tabular-nums', periodText));
+    targetContainer.appendChild(filterCard);
 
     var kpiGrid = el('div', 'admin-kpi-grid');
     var avgScore =
@@ -800,13 +909,30 @@
     targetContainer.appendChild(logCard);
   }
 
+  function formatFriendlySaveError(err) {
+    var msg = err && err.message ? String(err.message) : '';
+    try {
+      var parsed = JSON.parse(msg);
+      if (parsed && parsed.error) {
+        if (parsed.error.indexOf('PERMISSION_DENIED') !== -1) {
+          return 'ليس لديك صلاحية لهذا الإجراء أو يرجى إعادة تسجيل الدخول من جديد.';
+        }
+        return parsed.error;
+      }
+    } catch (e) {}
+    if (msg.indexOf('PERMISSION_DENIED') !== -1) {
+      return 'تم رفض العملية من قاعدة البيانات؛ يرجى تحديث الصفحة أو إعادة تسجيل الدخول.';
+    }
+    return msg || 'حدث خطأ غير متوقع.';
+  }
+
   function buildAnalyticsSection(isSuperAdmin) {
     var container = el('div', 'admin-section');
     var loadingCard = el('div', 'admin-card');
     loadingCard.appendChild(el('p', 'field-hint', 'جارٍ تحميل الإحصائيات من قاعدة البيانات...'));
     container.appendChild(loadingCard);
 
-    window.GRANTS_FIREBASE.fetchAdminAnalytics()
+    window.GRANTS_FIREBASE.fetchAdminAnalytics(analyticsRange)
       .then(function (stats) {
         renderAnalyticsContent(container, stats, isSuperAdmin);
       })
@@ -814,7 +940,7 @@
         clearNode(container);
         var errCard = el('div', 'admin-card');
         errCard.appendChild(
-          el('p', 'field-error', 'تعذر تحميل التحليلات: ' + (err.message || 'خطأ غير معروف'))
+          el('p', 'field-error', 'تعذر تحميل التحليلات: ' + formatFriendlySaveError(err))
         );
         container.appendChild(errCard);
       });
@@ -833,10 +959,13 @@
       isRootActor: currentRole === 'root_admin',
     })
       .then(function () {
+        if (typeof window.REBUILD_CALCULATOR_UI === 'function') {
+          window.REBUILD_CALCULATOR_UI();
+        }
         showInlineStatus(statusBox, successMessage, false);
       })
       .catch(function (err) {
-        showInlineStatus(statusBox, 'تعذر الحفظ: ' + (err.message || ''), true);
+        showInlineStatus(statusBox, 'تعذر الحفظ: ' + formatFriendlySaveError(err), true);
       });
   }
 
@@ -2080,6 +2209,17 @@
       renderLinksEditor();
     });
 
+    function normalizeSocialUrl(raw) {
+      var val = String(raw || '').trim();
+      if (!val) return '';
+      if (/^(javascript|data|vbscript|file):/i.test(val)) return '';
+      if (/^https?:\/\//i.test(val)) return val.slice(0, 400);
+      if (/^[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i.test(val)) {
+        return ('https://' + val).slice(0, 400);
+      }
+      return '';
+    }
+
     var saveBtn = el('button', 'btn btn-primary', 'حفظ روابط الصفحات وتعميمها');
     saveBtn.type = 'button';
     saveBtn.addEventListener('click', function () {
@@ -2087,22 +2227,26 @@
       for (var i = 0; i < links.length; i++) {
         var row = links[i];
         var title = String(row.title || '').trim();
-        var url = String(row.url || '').trim();
-        if (!title || !/^https?:\/\//i.test(url)) {
+        var url = normalizeSocialUrl(row.url);
+        if (!title || !url) {
           showInlineStatus(
             statusBox,
-            'تأكد في الرابط رقم (' + (i + 1) + ') من إدخال اسم الصفحة ورابط صحيح يبدأ بـ https:// أو http://.',
+            'تأكد في العنصر رقم (' + (i + 1) + ') من كتابة اسم الصفحة ورابط صحيح (مثال: https://facebook.com/... أو facebook.com/...).',
             true
           );
           return;
         }
-        if (row.imageKey === 'custom' && row.customImageUrl && !/^https?:\/\//i.test(row.customImageUrl.trim())) {
-          showInlineStatus(
-            statusBox,
-            'رابط الصورة المخصص في العنصر (' + (i + 1) + ') يجب أن يبدأ بـ https:// أو http://.',
-            true
-          );
-          return;
+        var customUrl = '';
+        if (row.imageKey === 'custom' && String(row.customImageUrl || '').trim()) {
+          customUrl = normalizeSocialUrl(row.customImageUrl);
+          if (!customUrl) {
+            showInlineStatus(
+              statusBox,
+              'رابط الصورة المخصص في العنصر (' + (i + 1) + ') غير صالح.',
+              true
+            );
+            return;
+          }
         }
         cleanList.push({
           id: row.id || 'link_' + i,
@@ -2111,7 +2255,7 @@
           url: url,
           platform: row.platform || 'globe',
           imageKey: row.imageKey || 'eng',
-          customImageUrl: row.imageKey === 'custom' ? String(row.customImageUrl || '').trim() : '',
+          customImageUrl: row.imageKey === 'custom' ? customUrl : '',
         });
       }
 
@@ -2123,7 +2267,7 @@
       persistSuperAdminConfig(
         updated,
         statusBox,
-        'تم حفظ روابط الصفحات الرسمية ونشرها بنجاح.',
+        'تم حفظ روابط الصفحات الرسمية ونشرها في الموقع مع حفظ نسخة احتياطية فورية.',
         'روابط الصفحات',
         'تحديث روابط الصفحات الرسمية (العدد: ' + cleanList.length + ')'
       );
@@ -2735,6 +2879,99 @@
           snapActions.appendChild(downloadJsonBtn);
           snapBox.appendChild(snapActions);
           controlsBody.appendChild(snapBox);
+
+          // إدارة حساب المالك المخفي وتغيير كلمة المرور أو إعادة ضبطه
+          var rootAccountBox = el('div', 'editor-subbox');
+          rootAccountBox.appendChild(
+            el('strong', '', 'كلمة مرور المالك المخفي أو إعادة ضبط الحساب')
+          );
+          rootAccountBox.appendChild(
+            el(
+              'p',
+              'field-hint',
+              'يمكنك تغيير كلمة مرور المالك المخفي مباشرة هنا، أو حذف بيانات الدخول الحالية للعودة لشاشة إنشاء اسم وكلمة مرور جديدة.'
+            )
+          );
+          var rootCurPassField = makePasswordField('كلمة المرور الحالية للمالك', 'current-password');
+          var rootNewPass1Field = makePasswordField('كلمة المرور الجديدة (8 خانات فأكثر)', 'new-password');
+          var rootNewPass2Field = makePasswordField('تأكيد كلمة المرور الجديدة', 'new-password');
+          rootAccountBox.appendChild(makeFieldGroup('كلمة المرور الحالية', rootCurPassField.wrap));
+          rootAccountBox.appendChild(makeFieldGroup('كلمة المرور الجديدة', rootNewPass1Field.wrap));
+          rootAccountBox.appendChild(makeFieldGroup('تأكيد كلمة المرور الجديدة', rootNewPass2Field.wrap));
+
+          var rootAccActions = el('div', 'admin-toolbar');
+          var changeRootPassBtn = el('button', 'btn btn-secondary', 'تغيير كلمة مرور المالك');
+          changeRootPassBtn.type = 'button';
+          changeRootPassBtn.addEventListener('click', function () {
+            var curPw = rootCurPassField.input.value;
+            var nw1 = rootNewPass1Field.input.value;
+            var nw2 = rootNewPass2Field.input.value;
+            if (!curPw || nw1.length < 8) {
+              showInlineStatus(statusBox, 'أدخل كلمة المرور الحالية وكلمة مرور جديدة لا تقل عن 8 خانات.', true);
+              return;
+            }
+            if (nw1 !== nw2) {
+              showInlineStatus(statusBox, 'كلمتا المرور الجديدتان غير متطابقتين.', true);
+              return;
+            }
+            changeRootPassBtn.disabled = true;
+            window.GRANTS_FIREBASE.reauthenticateCurrentUser(curPw)
+              .then(function () {
+                return window.GRANTS_FIREBASE.changeMyPassword(nw1);
+              })
+              .then(function () {
+                changeRootPassBtn.disabled = false;
+                rootCurPassField.input.value = '';
+                rootNewPass1Field.input.value = '';
+                rootNewPass2Field.input.value = '';
+                logAdminAction('password_change', 'حساب المالك', 'تم تحديث كلمة مرور المالك المخفي بنجاح');
+                showInlineStatus(statusBox, 'تم تحديث كلمة مرور المالك المخفي بنجاح.', false);
+              })
+              .catch(function (err) {
+                changeRootPassBtn.disabled = false;
+                showInlineStatus(
+                  statusBox,
+                  window.GRANTS_FIREBASE.formatAuthErrorArabic(err),
+                  true
+                );
+              });
+          });
+
+          var resetSlotConfirm = false;
+          var resetRootSlotBtn = el(
+            'button',
+            'btn btn-danger',
+            'حذف بيانات الدخول الحالية لإعادة ضبط حساب المالك'
+          );
+          resetRootSlotBtn.type = 'button';
+          resetRootSlotBtn.addEventListener('click', function () {
+            if (!resetSlotConfirm) {
+              resetSlotConfirm = true;
+              resetRootSlotBtn.textContent = 'اضغط مرة أخرى لتأكيد حذف دخول المالك وإعادة التهيئة';
+              return;
+            }
+            resetRootSlotBtn.disabled = true;
+            window.GRANTS_FIREBASE.resetRootAccountSlot()
+              .then(function () {
+                isRootBootstrapped = false;
+                rootBootstrapChecked = true;
+                currentUser = null;
+                currentRole = null;
+                currentUsername = '';
+                renderPortalView();
+              })
+              .catch(function (err) {
+                resetRootSlotBtn.disabled = false;
+                resetSlotConfirm = false;
+                resetRootSlotBtn.textContent = 'حذف بيانات الدخول الحالية لإعادة ضبط حساب المالك';
+                showInlineStatus(statusBox, 'تعذر إعادة الضبط: ' + formatFriendlySaveError(err), true);
+              });
+          });
+
+          rootAccActions.appendChild(changeRootPassBtn);
+          rootAccActions.appendChild(resetRootSlotBtn);
+          rootAccountBox.appendChild(rootAccActions);
+          controlsBody.appendChild(rootAccountBox);
         })
         .catch(function (err) {
           clearNode(controlsBody);
@@ -2803,6 +3040,25 @@
     var snapshotsBody = el('div', 'editor-list');
     snapshotsCard.appendChild(snapshotsBody);
 
+    var analyticsBackupsCard = null;
+    var analyticsBackupsBody = null;
+    if (isRoot) {
+      analyticsBackupsCard = el('div', 'admin-card');
+      analyticsBackupsCard.appendChild(
+        el('h3', 'admin-card-title', 'النسخ الاحتياطية للتحليلات والإحصائيات (محفوظة عند التصفير)')
+      );
+      analyticsBackupsCard.appendChild(
+        el(
+          'p',
+          'field-hint',
+          'تُحفظ هنا تلقائياً نسخة كاملة من التحليلات وتفاصيلها وفترتها الزمنية قبل أي عملية مسح من السوبر أدمن، ويمكنك استرجاعها إلى التحليلات في أي وقت.'
+        )
+      );
+      analyticsBackupsBody = el('div', 'editor-list');
+      analyticsBackupsCard.appendChild(analyticsBackupsBody);
+      wrap.appendChild(analyticsBackupsCard);
+    }
+
     wrap.appendChild(accessCard);
     wrap.appendChild(logsCard);
     wrap.appendChild(snapshotsCard);
@@ -2818,6 +3074,10 @@
         clearNode(rootLogsBody);
         rootLogsBody.appendChild(el('p', 'field-hint', 'جارٍ تحميل سجل الطوارئ...'));
       }
+      if (isRoot && analyticsBackupsBody) {
+        clearNode(analyticsBackupsBody);
+        analyticsBackupsBody.appendChild(el('p', 'field-hint', 'جارٍ تحميل نسخ التحليلات المحفوظة...'));
+      }
 
       var promises = [
         window.GRANTS_FIREBASE.fetchAdminAuditLogs(),
@@ -2826,8 +3086,17 @@
           ? window.GRANTS_FIREBASE.fetchAdminAccessLogs()
           : Promise.resolve([]),
       ];
-      if (isRoot && typeof window.GRANTS_FIREBASE.fetchRootAuditLogs === 'function') {
-        promises.push(window.GRANTS_FIREBASE.fetchRootAuditLogs());
+      if (isRoot) {
+        promises.push(
+          typeof window.GRANTS_FIREBASE.fetchRootAuditLogs === 'function'
+            ? window.GRANTS_FIREBASE.fetchRootAuditLogs()
+            : Promise.resolve([])
+        );
+        promises.push(
+          typeof window.GRANTS_FIREBASE.fetchAnalyticsSnapshots === 'function'
+            ? window.GRANTS_FIREBASE.fetchAnalyticsSnapshots()
+            : Promise.resolve([])
+        );
       }
 
       Promise.all(promises)
@@ -2836,6 +3105,7 @@
           var snapshots = results[1] || [];
           var accessLogs = results[2] || [];
           var rootLogs = results[3] || [];
+          var analyticsSnapshots = results[4] || [];
 
           if (isRoot && rootLogsBody) {
             clearNode(rootLogsBody);
@@ -2854,6 +3124,111 @@
                 item.appendChild(top);
                 item.appendChild(el('p', 'audit-log-summary', entry.summary || ''));
                 rootLogsBody.appendChild(item);
+              });
+            }
+          }
+
+          if (isRoot && analyticsBackupsBody) {
+            clearNode(analyticsBackupsBody);
+            if (!analyticsSnapshots.length) {
+              analyticsBackupsBody.appendChild(
+                el('p', 'field-hint', 'لا توجد نسخ احتياطية للتحليلات محفوظة حتى الآن.')
+              );
+            } else {
+              analyticsSnapshots.forEach(function (asnap) {
+                var row = el('div', 'snapshot-row');
+                var info = el('div', 'snapshot-info');
+                var sm = asnap.summary || {};
+                var topGov = sortedEntries(sm.byGovernorate || {}, 2)
+                  .map(function (g) {
+                    return g.label + ' (' + g.count + ')';
+                  })
+                  .join('، ');
+                var topInst = sortedEntries(sm.byInstitution || {}, 2)
+                  .map(function (i) {
+                    return i.label + ' (' + i.count + ')';
+                  })
+                  .join('، ');
+
+                info.appendChild(
+                  el(
+                    'strong',
+                    'audit-log-actor',
+                    (asnap.reason || 'نسخة تحليلات') + ' — ' + formatTimestamp(asnap.createdAtIso)
+                  )
+                );
+                info.appendChild(
+                  el(
+                    'span',
+                    'audit-log-meta tabular-nums',
+                    'الفترة: ' +
+                      formatTimestamp(asnap.periodStartIso) +
+                      ' ← ' +
+                      formatTimestamp(asnap.periodEndIso) +
+                      ' · بواسطة: ' +
+                      (asnap.actorUsername === 'system_backup' ? 'المالك' : asnap.actorUsername || '')
+                  )
+                );
+                info.appendChild(
+                  el(
+                    'span',
+                    'audit-log-meta tabular-nums',
+                    'الزيارات: ' +
+                      (sm.totalVisits || 0) +
+                      ' · العمليات الناجحة: ' +
+                      (sm.successfulCalculations || 0) +
+                      ' · الأحداث القابلة للاستعادة: ' +
+                      (asnap.eventCount || 0)
+                  )
+                );
+                if (topGov || topInst) {
+                  info.appendChild(
+                    el(
+                      'span',
+                      'audit-log-meta',
+                      (topInst ? 'أبرز المؤسسات: ' + topInst : '') +
+                        (topGov ? (topInst ? ' · ' : '') + 'المحافظات: ' + topGov : '')
+                    )
+                  );
+                }
+
+                var confirmRestoreAna = false;
+                var restoreAnaBtn = el('button', 'btn btn-secondary', 'استعادة إلى التحليلات');
+                restoreAnaBtn.type = 'button';
+                restoreAnaBtn.disabled = !Array.isArray(asnap.eventsBackup) || !asnap.eventsBackup.length;
+                restoreAnaBtn.addEventListener('click', function () {
+                  if (!confirmRestoreAna) {
+                    confirmRestoreAna = true;
+                    restoreAnaBtn.textContent = 'اضغط للتأكيد واسترجاع الأحداث';
+                    restoreAnaBtn.className = 'btn btn-gold';
+                    return;
+                  }
+                  restoreAnaBtn.disabled = true;
+                  window.GRANTS_FIREBASE.restoreAnalyticsSnapshot(asnap)
+                    .then(function (count) {
+                      showInlineStatus(
+                        statusBox,
+                        'تمت استعادة (' + count + ') حدث تحليل بفترتها وتفاصيلها إلى التحليلات العامة بنجاح.',
+                        false
+                      );
+                      loadAuditAndSnapshots();
+                    })
+                    .catch(function (err) {
+                      restoreAnaBtn.disabled = false;
+                      confirmRestoreAna = false;
+                      restoreAnaBtn.className = 'btn btn-secondary';
+                      restoreAnaBtn.textContent = 'استعادة إلى التحليلات';
+                      showInlineStatus(
+                        statusBox,
+                        'تعذرت الاستعادة: ' + formatFriendlySaveError(err),
+                        true
+                      );
+                    });
+                });
+
+                row.appendChild(info);
+                row.appendChild(restoreAnaBtn);
+                analyticsBackupsBody.appendChild(row);
               });
             }
           }
@@ -2912,6 +3287,14 @@
                 mapLink.rel = 'noopener noreferrer';
                 coordsLine.appendChild(mapLink);
                 item.appendChild(coordsLine);
+              } else {
+                var statusLabel =
+                  entry.locationStatus === 'denied'
+                    ? 'رفض المستخدم مشاركة الموقع (سُمح بالدخول مع تسجيل الجهاز)'
+                    : entry.locationStatus === 'skipped'
+                    ? 'دخول مباشر بدون تحديد الموقع (تم تسجيل الجهاز)'
+                    : 'الموقع التقريبي غير متاح حالياً (سُمح بالدخول مع تسجيل الجهاز)';
+                item.appendChild(el('span', 'audit-log-meta', statusLabel));
               }
               accessBody.appendChild(item);
             });
@@ -3048,12 +3431,12 @@
     var card = el('div', 'admin-auth-card');
     var devInfo = collectDeviceDetails();
 
-    card.appendChild(el('h1', 'admin-auth-title', 'التحقق الأمني لدخول بوابة الإدارة'));
+    card.appendChild(el('h1', 'admin-auth-title', 'تأكيد الدخول لبوابة الإدارة'));
     card.appendChild(
       el(
         'p',
         'panel-subheading',
-        'يُشترط قبل فتح لوحة الإدارة السماح بالوصول إلى موقعك الجغرافي (GPS) وتسجيل نوع جهازك لحماية البوابة.'
+        'يتم توثيق نوع جهازك ومحاولة قراءة الموقع الحالي (ولو بشكل تقريبي أو لمرة واحدة). في حال رفض الإذن أو تعذّر الموقع يُسمح بالدخول مع تسجيل نوع الجهاز.'
       )
     );
 
@@ -3065,68 +3448,94 @@
     infoBox.appendChild(el('span', '', 'المنطقة الزمنية: ' + devInfo.timezone));
     card.appendChild(infoBox);
 
-    var gateErr = el('p', 'field-error is-hidden');
-    var verifyBtn = el('button', 'btn btn-primary', 'السماح بتحديد الموقع والمتابعة');
+    function proceedWithTelemetry(telemetry) {
+      saveVerifiedGateTelemetry(telemetry);
+      if (window.GRANTS_FIREBASE && typeof window.GRANTS_FIREBASE.recordAdminAccessLog === 'function') {
+        window.GRANTS_FIREBASE.recordAdminAccessLog(
+          Object.assign({}, telemetry, { stage: 'gate_verified' })
+        ).catch(function () {});
+      }
+      if (currentUser && currentRole) {
+        maybeLogAuthenticatedEntry(currentUser, { role: currentRole, username: currentUsername });
+      }
+      renderPortalView();
+    }
+
+    var verifyBtn = el('button', 'btn btn-primary', 'المتابعة للدخول وتسجيل الجهاز');
     verifyBtn.type = 'button';
+
+    var skipLocBtn = el('button', 'btn btn-secondary', 'متابعة بدون تحديد الموقع');
+    skipLocBtn.type = 'button';
+    skipLocBtn.addEventListener('click', function () {
+      proceedWithTelemetry(
+        Object.assign({}, devInfo, {
+          verified: true,
+          locationStatus: 'skipped',
+          latitude: null,
+          longitude: null,
+          accuracyMeters: null,
+          verifiedAt: new Date().toISOString(),
+        })
+      );
+    });
 
     var backBtn = el('button', 'btn btn-secondary', 'العودة للحاسبة');
     backBtn.type = 'button';
     backBtn.addEventListener('click', exitToPublicCalculator);
 
     verifyBtn.addEventListener('click', function () {
-      gateErr.classList.add('is-hidden');
       if (!navigator.geolocation || typeof navigator.geolocation.getCurrentPosition !== 'function') {
-        gateErr.textContent = 'هذا المتصفح لا يدعم خدمة تحديد الموقع الجغرافي المطلوبة لدخول البوابة.';
-        gateErr.classList.remove('is-hidden');
+        proceedWithTelemetry(
+          Object.assign({}, devInfo, {
+            verified: true,
+            locationStatus: 'unavailable',
+            latitude: null,
+            longitude: null,
+            accuracyMeters: null,
+            verifiedAt: new Date().toISOString(),
+          })
+        );
         return;
       }
 
       verifyBtn.disabled = true;
-      verifyBtn.textContent = 'جارٍ التحقق من الموقع ونوع الجهاز...';
+      verifyBtn.textContent = 'جارٍ تسجيل الجهاز والموقع التقريبي...';
 
       navigator.geolocation.getCurrentPosition(
         function (pos) {
           var coords = pos && pos.coords ? pos.coords : {};
-          var telemetry = Object.assign({}, devInfo, {
-            latitude: coords.latitude,
-            longitude: coords.longitude,
-            accuracyMeters: Math.round(coords.accuracy || 0),
-            verifiedAt: new Date().toISOString(),
-          });
-          saveVerifiedGateTelemetry(telemetry);
-
-          if (window.GRANTS_FIREBASE && typeof window.GRANTS_FIREBASE.recordAdminAccessLog === 'function') {
-            window.GRANTS_FIREBASE.recordAdminAccessLog(
-              Object.assign({}, telemetry, { stage: 'gate_verified' })
-            ).catch(function () {});
-          }
-
-          if (currentUser && currentRole) {
-            maybeLogAuthenticatedEntry(currentUser, { role: currentRole, username: currentUsername });
-          }
-
-          renderPortalView();
+          proceedWithTelemetry(
+            Object.assign({}, devInfo, {
+              verified: true,
+              locationStatus: 'granted',
+              latitude: coords.latitude,
+              longitude: coords.longitude,
+              accuracyMeters: Math.round(coords.accuracy || 0),
+              verifiedAt: new Date().toISOString(),
+            })
+          );
         },
         function (geoErr) {
-          verifyBtn.disabled = false;
-          verifyBtn.textContent = 'إعادة فحص الموقع والمتابعة';
-          if (geoErr && geoErr.code === 1) {
-            gateErr.textContent =
-              'تم رفض إذن الموقع. لا يمكن فتح صفحة الإدارة دون تفعيل الموقع والسماح للمتصفح بالوصول إليه.';
-          } else {
-            gateErr.textContent =
-              'تعذر الوصول لإحداثيات الموقع حالياً. تأكد من تشغيل خدمة الموقع (GPS) ثم حاول مجدداً.';
-          }
-          gateErr.classList.remove('is-hidden');
+          var statusCode = geoErr && geoErr.code === 1 ? 'denied' : 'unavailable';
+          proceedWithTelemetry(
+            Object.assign({}, devInfo, {
+              verified: true,
+              locationStatus: statusCode,
+              latitude: null,
+              longitude: null,
+              accuracyMeters: null,
+              verifiedAt: new Date().toISOString(),
+            })
+          );
         },
-        { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
+        { enableHighAccuracy: false, timeout: 4500, maximumAge: 300000 }
       );
     });
 
     var actions = el('div', 'admin-auth-actions');
     actions.appendChild(verifyBtn);
+    actions.appendChild(skipLocBtn);
     actions.appendChild(backBtn);
-    card.appendChild(gateErr);
     card.appendChild(actions);
 
     wrapper.appendChild(card);
@@ -3140,19 +3549,17 @@
     var inRootRoute = isRootPortalRoute();
     var readyCheck = inRootRoute ? rootBootstrapChecked : bootstrapChecked;
 
-    if (!authReady || (!currentUser && !readyCheck)) {
+    if (!authReady || (!currentUser && !readyCheck) || (inRootRoute && !readyCheck)) {
       card.appendChild(el('h1', 'admin-auth-title', 'جارٍ التحقق من حالة البوابة...'));
       wrapper.appendChild(card);
       adminRoot.appendChild(wrapper);
       return;
     }
 
-    if (currentUser && !currentRole) {
+    if (!inRootRoute && currentUser && !currentRole) {
       var deniedMsg =
         getStaffReasonMessage(staffNoticeReason) ||
-        (inRootRoute
-          ? 'هذا الحساب لا يملك صلاحية الدخول إلى بوابة الطوارئ والمالك.'
-          : isFrozenStaffNotice
+        (isFrozenStaffNotice
           ? 'تم تجميد صلاحيات لوحة الإدارة مؤقتاً من قِبل المالك.'
           : 'تم إيقاف صلاحية هذا الحساب أو لا يملك صلاحية دخول إلى لوحة الإدارة.');
       card.appendChild(
@@ -3188,13 +3595,20 @@
     }
 
     if (inRootRoute) {
+      if (currentUser && !currentRole) {
+        var switchNotice = el('div', 'admin-status is-success');
+        switchNotice.textContent =
+          'ملاحظة: توجد جلسة إدارة عادية مفتوحة حالياً؛ عند المتابعة سيتم التبديل مباشرة لبوابة المالك المخفي.';
+        card.appendChild(switchNotice);
+      }
+
       if (!isRootBootstrapped) {
-        card.appendChild(el('h1', 'admin-auth-title', 'تهيئة بوابة المالك والطوارئ لأول مرة'));
+        card.appendChild(el('h1', 'admin-auth-title', 'تهيئة بوابة المالك والطوارئ'));
         card.appendChild(
           el(
             'p',
             'panel-subheading',
-            'أنشئ اسم المستخدم وكلمة المرور الخاصة بحساب الطوارئ المخفي. بعد الحفظ تُغلق هذه الشاشة نهائياً ولا يظهر هذا الحساب لأي مستخدم آخر.'
+            'أنشئ اسم المستخدم وكلمة المرور الخاصة بحساب الطوارئ المخفي. بعد الحفظ تُغلق هذه الشاشة ولا يظهر هذا الحساب لأي مستخدم آخر.'
           )
         );
 
@@ -3209,7 +3623,7 @@
         var rSetupConfirmField = makePasswordField('أعد إدخال كلمة المرور', 'new-password');
 
         var rSetupErr = el('p', 'field-error is-hidden');
-        var rSetupBtn = el('button', 'btn btn-primary', 'إنشاء حساب الطوارئ والدخول');
+        var rSetupBtn = el('button', 'btn btn-primary', 'إنشاء حساب المالك والدخول');
         rSetupBtn.type = 'submit';
 
         var rBackSetup = el('button', 'btn btn-secondary', 'العودة للحاسبة');
@@ -3305,13 +3719,15 @@
         e.preventDefault();
         rLoginErr.classList.add('is-hidden');
         rLoginBtn.disabled = true;
-        window.GRANTS_FIREBASE.signInWithUsernamePassword(rUserIn.value, rPassField.input.value).catch(
-          function (err) {
-            rLoginBtn.disabled = false;
-            rLoginErr.textContent = window.GRANTS_FIREBASE.formatAuthErrorArabic(err);
-            rLoginErr.classList.remove('is-hidden');
-          }
-        );
+        var rootSignInFn =
+          typeof window.GRANTS_FIREBASE.signInRootWithUsernamePassword === 'function'
+            ? window.GRANTS_FIREBASE.signInRootWithUsernamePassword
+            : window.GRANTS_FIREBASE.signInWithUsernamePassword;
+        rootSignInFn(rUserIn.value, rPassField.input.value).catch(function (err) {
+          rLoginBtn.disabled = false;
+          rLoginErr.textContent = window.GRANTS_FIREBASE.formatAuthErrorArabic(err);
+          rLoginErr.classList.remove('is-hidden');
+        });
       });
 
       card.appendChild(rLoginForm);

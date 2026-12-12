@@ -25,12 +25,14 @@ import {
   limit,
   getCountFromServer,
   serverTimestamp,
+  Timestamp,
   writeBatch,
   onSnapshot,
 } from 'firebase/firestore';
 import firebaseConfig from './firebase-applet-config.json';
 
 var INTERNAL_AUTH_DOMAIN = '@grants.local';
+var ROOT_AUTH_DOMAIN = '@root.grants.local';
 
 var app = getApps().find(function (a) {
   return a.name === '[DEFAULT]';
@@ -112,6 +114,10 @@ function normalizeAndValidateUsername(raw) {
 
 function usernameToInternalEmail(cleanUsername) {
   return cleanUsername + INTERNAL_AUTH_DOMAIN;
+}
+
+function usernameToRootEmail(cleanUsername) {
+  return 'root_' + cleanUsername + ROOT_AUTH_DOMAIN;
 }
 
 export function formatAuthErrorArabic(err) {
@@ -212,9 +218,9 @@ export async function bootstrapFirstSuperAdmin(username, password) {
 }
 
 export async function isRootBootstrapped() {
-  var path = 'system_meta/root_bootstrap';
+  var path = 'system_meta/root_bootstrap_v2';
   try {
-    var snap = await getDoc(doc(db, 'system_meta', 'root_bootstrap'));
+    var snap = await getDoc(doc(db, 'system_meta', 'root_bootstrap_v2'));
     return snap.exists() && snap.data().initialized === true;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
@@ -232,20 +238,35 @@ export async function bootstrapRootAdmin(username, password) {
     throw new Error('تم إنشاء حساب الطوارئ الرئيسي مسبقاً.');
   }
 
-  var internalEmail = usernameToInternalEmail(cleanUsername);
-  var cred = await createUserWithEmailAndPassword(auth, internalEmail, password);
+  var rootEmail = usernameToRootEmail(cleanUsername);
+  var cred = null;
+  try {
+    cred = await createUserWithEmailAndPassword(auth, rootEmail, password);
+  } catch (authErr) {
+    if (authErr && authErr.code === 'auth/email-already-in-use') {
+      try {
+        cred = await signInWithEmailAndPassword(auth, rootEmail, password);
+      } catch (signErr) {
+        throw new Error(
+          'اسم المستخدم هذا مستخدم مسبقاً للمالك بكلمة مرور أخرى. اختر اسماً جديداً أو أدخل كلمة مروره.'
+        );
+      }
+    } else {
+      throw authErr;
+    }
+  }
   var uid = cred.user.uid;
 
   var batch = writeBatch(db);
-  batch.set(doc(db, 'system_meta', 'root_bootstrap'), {
+  batch.set(doc(db, 'system_meta', 'root_bootstrap_v2'), {
     initialized: true,
     rootUid: uid,
     createdAt: serverTimestamp(),
   });
-  batch.set(doc(db, 'root_admins', uid), {
+  batch.set(doc(db, 'root_admins_v2', uid), {
     uid: uid,
     username: cleanUsername,
-    email: internalEmail,
+    email: rootEmail,
     role: 'root_admin',
     createdAt: serverTimestamp(),
   });
@@ -253,7 +274,7 @@ export async function bootstrapRootAdmin(username, password) {
   try {
     await batch.commit();
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'system_meta/root_bootstrap');
+    handleFirestoreError(error, OperationType.WRITE, 'system_meta/root_bootstrap_v2');
   }
 
   return { role: 'root_admin', username: cleanUsername };
@@ -266,6 +287,31 @@ export async function signInWithUsernamePassword(username, password) {
   }
   var internalEmail = usernameToInternalEmail(cleanUsername);
   return signInWithEmailAndPassword(auth, internalEmail, password);
+}
+
+export async function signInRootWithUsernamePassword(username, password) {
+  var cleanUsername = normalizeAndValidateUsername(username);
+  if (!password) {
+    throw new Error('يرجى إدخال كلمة المرور.');
+  }
+  var rootEmail = usernameToRootEmail(cleanUsername);
+  return signInWithEmailAndPassword(auth, rootEmail, password);
+}
+
+export async function resetRootAccountSlot() {
+  var user = auth.currentUser;
+  if (!user) {
+    throw new Error('يرجى تسجيل الدخول أولاً.');
+  }
+  var batch = writeBatch(db);
+  batch.delete(doc(db, 'root_admins_v2', user.uid));
+  batch.delete(doc(db, 'system_meta', 'root_bootstrap_v2'));
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, 'system_meta/root_bootstrap_v2');
+  }
+  await signOut(auth).catch(function () {});
 }
 
 export async function logOut() {
@@ -281,7 +327,7 @@ export async function resolveRootProfile(user) {
     return null;
   }
   try {
-    var rootSnap = await getDoc(doc(db, 'root_admins', user.uid));
+    var rootSnap = await getDoc(doc(db, 'root_admins_v2', user.uid));
     if (rootSnap.exists()) {
       var data = rootSnap.data();
       return {
@@ -707,8 +753,14 @@ export async function loadRemoteCalculatorConfig() {
 function sanitizeLinkUrl(raw) {
   var val = String(raw || '').trim();
   if (!val) return '';
+  if (/^(javascript|data|vbscript|file):/i.test(val)) {
+    return '';
+  }
   if (/^https?:\/\//i.test(val)) {
     return val.slice(0, 400);
+  }
+  if (/^[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i.test(val)) {
+    return ('https://' + val).slice(0, 400);
   }
   return '';
 }
@@ -847,10 +899,33 @@ export async function saveConfigWithSnapshotAndAudit(opts) {
   var actionType = (opts && opts.actionType) || 'config_update';
 
   var prevPayload = buildCleanConfigPayload(opts.previousConfig || opts.nextConfig);
-  var nextPayload = Object.assign(buildCleanConfigPayload(opts.nextConfig), {
+  var nextClean = buildCleanConfigPayload(opts.nextConfig);
+
+  if (!isRootActor) {
+    try {
+      var existingSnap = await getDoc(doc(db, 'config', 'calculator'));
+      if (existingSnap.exists() && 'layout' in existingSnap.data()) {
+        nextClean.layout = existingSnap.data().layout;
+        prevPayload.layout = existingSnap.data().layout;
+      } else {
+        delete nextClean.layout;
+        delete prevPayload.layout;
+      }
+    } catch (e) {
+      delete nextClean.layout;
+      delete prevPayload.layout;
+    }
+  }
+
+  var nextPayload = Object.assign({}, nextClean, {
     updatedByUid: user.uid,
     updatedAt: serverTimestamp(),
   });
+
+  var snapshotPayload =
+    actionType === 'config_reset_defaults' || actionType === 'config_restore_snapshot'
+      ? prevPayload
+      : nextClean;
 
   var batch = writeBatch(db);
   batch.set(doc(db, 'config_snapshots', snapshotId), {
@@ -859,7 +934,7 @@ export async function saveConfigWithSnapshotAndAudit(opts) {
     actorUsername: actorUsername,
     section: section,
     summary: summary.slice(0, 400),
-    configData: prevPayload,
+    configData: snapshotPayload,
     createdAt: serverTimestamp(),
   });
   batch.set(doc(db, 'config', 'calculator'), nextPayload);
@@ -1032,24 +1107,18 @@ export async function fetchConfigSnapshots() {
 export async function recordAdminAccessLog(entry) {
   var logId = generateDocId('acc');
   var path = 'admin_access_logs/' + logId;
-  var lat = Number(entry.latitude);
-  var lng = Number(entry.longitude);
-  var acc = Number(entry.accuracyMeters);
-  if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
-    throw new Error('إحداثيات الموقع غير صالحة.');
-  }
   var cleanCat =
     entry.deviceCategory === 'mobile' || entry.deviceCategory === 'tablet'
       ? entry.deviceCategory
       : 'desktop';
   var cleanStage = entry.stage === 'authenticated_entry' ? 'authenticated_entry' : 'gate_verified';
+  var allowedStatuses = { granted: true, denied: true, unavailable: true, skipped: true };
+  var locStatus = allowedStatuses[entry.locationStatus] ? entry.locationStatus : 'unavailable';
 
   var payload = {
     logId: logId,
     stage: cleanStage,
-    latitude: Math.round(lat * 1000000) / 1000000,
-    longitude: Math.round(lng * 1000000) / 1000000,
-    accuracyMeters: Number.isFinite(acc) && acc >= 0 ? Math.round(acc) : 0,
+    locationStatus: locStatus,
     deviceCategory: cleanCat,
     deviceLabel: String(entry.deviceLabel || 'جهاز غير محدد').slice(0, 120),
     browserName: String(entry.browserName || 'متصفح غير محدد').slice(0, 80),
@@ -1057,6 +1126,23 @@ export async function recordAdminAccessLog(entry) {
     timezone: String(entry.timezone || '').slice(0, 80),
     createdAt: serverTimestamp(),
   };
+
+  var lat = typeof entry.latitude === 'number' ? entry.latitude : NaN;
+  var lng = typeof entry.longitude === 'number' ? entry.longitude : NaN;
+  var acc = typeof entry.accuracyMeters === 'number' ? entry.accuracyMeters : NaN;
+  if (
+    locStatus === 'granted' &&
+    Number.isFinite(lat) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    Number.isFinite(lng) &&
+    lng >= -180 &&
+    lng <= 180
+  ) {
+    payload.latitude = Math.round(lat * 1000000) / 1000000;
+    payload.longitude = Math.round(lng * 1000000) / 1000000;
+    payload.accuracyMeters = Number.isFinite(acc) && acc >= 0 ? Math.round(acc) : 0;
+  }
 
   var user = auth.currentUser;
   if (user && cleanStage === 'authenticated_entry' && entry.actorRole !== 'root_admin') {
@@ -1160,9 +1246,202 @@ async function countByField(field, value) {
   }
 }
 
-export async function fetchAdminAnalytics() {
+function aggregateAnalyticsDocs(docs) {
+  var uniqueVisitors = {};
+  var devices = { mobile: 0, desktop: 0 };
+  var byInstitution = {};
+  var byGovernorate = {};
+  var byHumanitarian = {};
+  var byInstitutionType = { university: 0, college: 0 };
+  var byStudentStatus = { freshman: 0, continuing: 0 };
+  var byCertificate = { jordanian: 0, non_jordanian: 0 };
+  var byAid = { yes: 0, no: 0 };
+  var bySiblings = { none: 0, '1': 0, '2': 0, '3plus': 0 };
+  var actions = { print: 0, download: 0, reset: 0, eligibility: 0 };
+  var totalVisits = 0;
+  var totalCalculateClicks = 0;
+  var successfulCalculations = 0;
+  var failedCalculations = 0;
+  var minMs = null;
+  var maxMs = null;
+
+  var scoreStats = {
+    sum: 0,
+    count: 0,
+    min: null,
+    max: null,
+    buckets: {
+      under400: 0,
+      from400to599: 0,
+      from600to799: 0,
+      from800to1000: 0,
+      above1000: 0,
+    },
+  };
+  var recentLogs = [];
+
+  docs.forEach(function (d) {
+    var data = typeof d.data === 'function' ? d.data() : d;
+    var evMs =
+      data.createdAt && typeof data.createdAt.toMillis === 'function'
+        ? data.createdAt.toMillis()
+        : typeof data.createdAtMs === 'number'
+        ? data.createdAtMs
+        : null;
+    if (evMs !== null) {
+      minMs = minMs === null ? evMs : Math.min(minMs, evMs);
+      maxMs = maxMs === null ? evMs : Math.max(maxMs, evMs);
+    }
+
+    if (data.visitorKey) {
+      uniqueVisitors[data.visitorKey] = true;
+    }
+
+    if (data.eventType === 'visit') {
+      totalVisits += 1;
+      if (data.device === 'mobile') devices.mobile += 1;
+      else if (data.device === 'desktop') devices.desktop += 1;
+    } else if (data.eventType === 'calc_start') {
+      totalCalculateClicks += 1;
+    } else if (data.eventType === 'calc_error') {
+      failedCalculations += 1;
+    } else if (data.eventType === 'print') {
+      actions.print += 1;
+    } else if (data.eventType === 'download') {
+      actions.download += 1;
+    } else if (data.eventType === 'reset') {
+      actions.reset += 1;
+    } else if (data.eventType === 'eligibility') {
+      actions.eligibility += 1;
+    } else if (data.eventType === 'calc_success') {
+      successfulCalculations += 1;
+      if (data.institutionType === 'university') byInstitutionType.university += 1;
+      else if (data.institutionType === 'college') byInstitutionType.college += 1;
+
+      if (data.studentStatus === 'freshman') byStudentStatus.freshman += 1;
+      else if (data.studentStatus === 'continuing') byStudentStatus.continuing += 1;
+
+      if (data.certificateType === 'jordanian') byCertificate.jordanian += 1;
+      else if (data.certificateType === 'non_jordanian') byCertificate.non_jordanian += 1;
+
+      if (data.hasAid === 'yes') byAid.yes += 1;
+      else if (data.hasAid === 'no') byAid.no += 1;
+
+      if (data.siblingsCount && Object.prototype.hasOwnProperty.call(bySiblings, data.siblingsCount)) {
+        bySiblings[data.siblingsCount] += 1;
+      }
+
+      if (data.institutionName) {
+        byInstitution[data.institutionName] = (byInstitution[data.institutionName] || 0) + 1;
+      }
+      if (data.governorate) {
+        byGovernorate[data.governorate] = (byGovernorate[data.governorate] || 0) + 1;
+      }
+      if (data.humanitarianLabel) {
+        byHumanitarian[data.humanitarianLabel] =
+          (byHumanitarian[data.humanitarianLabel] || 0) + 1;
+      }
+      if (typeof data.totalScore === 'number' && !data.isGeoMissing) {
+        var s = data.totalScore;
+        scoreStats.sum += s;
+        scoreStats.count += 1;
+        scoreStats.min = scoreStats.min === null ? s : Math.min(scoreStats.min, s);
+        scoreStats.max = scoreStats.max === null ? s : Math.max(scoreStats.max, s);
+        if (s < 400) scoreStats.buckets.under400 += 1;
+        else if (s < 600) scoreStats.buckets.from400to599 += 1;
+        else if (s < 800) scoreStats.buckets.from600to799 += 1;
+        else if (s <= 1000) scoreStats.buckets.from800to1000 += 1;
+        else scoreStats.buckets.above1000 += 1;
+      }
+      if (recentLogs.length < 25) {
+        var tsIso =
+          evMs !== null ? new Date(evMs).toISOString() : new Date().toISOString();
+        recentLogs.push({
+          timestamp: tsIso,
+          district: data.district || 'غير محدد',
+          institutionName: data.institutionName || '',
+          studentStatus: data.studentStatus || 'freshman',
+          gpa: typeof data.gpa === 'number' ? data.gpa : 0,
+          total: typeof data.totalScore === 'number' ? data.totalScore : 0,
+          isGeoMissing: Boolean(data.isGeoMissing),
+        });
+      }
+    }
+  });
+
+  return {
+    totalVisits: totalVisits,
+    uniqueVisitorsCount: Object.keys(uniqueVisitors).length,
+    sessionsCount: totalVisits,
+    devices: devices,
+    totalCalculateClicks: totalCalculateClicks,
+    successfulCalculations: successfulCalculations,
+    failedCalculations: failedCalculations,
+    actions: actions,
+    byInstitutionType: byInstitutionType,
+    byStudentStatus: byStudentStatus,
+    byCertificate: byCertificate,
+    byAid: byAid,
+    bySiblings: bySiblings,
+    byInstitution: byInstitution,
+    byGovernorate: byGovernorate,
+    byHumanitarian: byHumanitarian,
+    scoreStats: scoreStats,
+    recentLogs: recentLogs,
+    periodStartIso: minMs !== null ? new Date(minMs).toISOString() : new Date().toISOString(),
+    periodEndIso: maxMs !== null ? new Date(maxMs).toISOString() : new Date().toISOString(),
+  };
+}
+
+function buildRangeBounds(rangeOpts) {
+  var preset = (rangeOpts && rangeOpts.preset) || 'all';
+  var now = new Date();
+  if (preset === 'week') {
+    var startW = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    return { preset: 'week', startDate: startW, endDate: now, label: 'آخر 7 أيام' };
+  }
+  if (preset === 'month') {
+    var startM = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    return { preset: 'month', startDate: startM, endDate: now, label: 'آخر 30 يوماً' };
+  }
+  if (preset === 'custom') {
+    var fromStr = rangeOpts && rangeOpts.fromDate ? String(rangeOpts.fromDate).trim() : '';
+    var toStr = rangeOpts && rangeOpts.toDate ? String(rangeOpts.toDate).trim() : '';
+    var startC = fromStr ? new Date(fromStr + 'T00:00:00') : null;
+    var endC = toStr ? new Date(toStr + 'T23:59:59.999') : null;
+    if (startC && Number.isNaN(startC.getTime())) startC = null;
+    if (endC && Number.isNaN(endC.getTime())) endC = null;
+    var lbl =
+      (fromStr || 'البداية') + ' ← ' + (toStr || 'الآن');
+    return { preset: 'custom', startDate: startC, endDate: endC, label: 'فترة مخصصة: ' + lbl };
+  }
+  return { preset: 'all', startDate: null, endDate: null, label: 'منذ الإطلاق' };
+}
+
+export async function fetchAdminAnalytics(rangeOpts) {
   var path = 'analytics_events';
+  var bounds = buildRangeBounds(rangeOpts);
   try {
+    if (bounds.preset !== 'all') {
+      var constraints = [];
+      if (bounds.startDate) {
+        constraints.push(where('createdAt', '>=', Timestamp.fromDate(bounds.startDate)));
+      }
+      if (bounds.endDate) {
+        constraints.push(where('createdAt', '<=', Timestamp.fromDate(bounds.endDate)));
+      }
+      constraints.push(orderBy('createdAt', 'desc'));
+      constraints.push(limit(2500));
+
+      var rangeQ = query.apply(null, [collection(db, path)].concat(constraints));
+      var rangeSnap = await getDocs(rangeQ);
+      var rangeAgg = aggregateAnalyticsDocs(rangeSnap.docs);
+      rangeAgg.periodLabel = bounds.label;
+      if (bounds.startDate) rangeAgg.periodStartIso = bounds.startDate.toISOString();
+      if (bounds.endDate) rangeAgg.periodEndIso = bounds.endDate.toISOString();
+      return rangeAgg;
+    }
+
     var counts = await Promise.all([
       countByField('eventType', 'visit'),
       countByField('eventType', 'calc_start'),
@@ -1186,84 +1465,15 @@ export async function fetchAdminAnalytics() {
       countByField('siblingsCount', '3plus'),
     ]);
 
-    var recentQ = query(collection(db, path), orderBy('createdAt', 'desc'), limit(350));
+    var recentQ = query(collection(db, path), orderBy('createdAt', 'desc'), limit(450));
     var recentSnap = await getDocs(recentQ);
-
-    var uniqueVisitors = {};
-    var devices = { mobile: 0, desktop: 0 };
-    var byInstitution = {};
-    var byGovernorate = {};
-    var byHumanitarian = {};
-    var scoreStats = {
-      sum: 0,
-      count: 0,
-      min: null,
-      max: null,
-      buckets: {
-        under400: 0,
-        from400to599: 0,
-        from600to799: 0,
-        from800to1000: 0,
-        above1000: 0,
-      },
-    };
-    var recentLogs = [];
-
-    recentSnap.docs.forEach(function (d) {
-      var data = d.data();
-      if (data.visitorKey) {
-        uniqueVisitors[data.visitorKey] = true;
-      }
-      if (data.eventType === 'visit') {
-        if (data.device === 'mobile') devices.mobile += 1;
-        else if (data.device === 'desktop') devices.desktop += 1;
-      }
-      if (data.eventType === 'calc_success') {
-        if (data.institutionName) {
-          byInstitution[data.institutionName] = (byInstitution[data.institutionName] || 0) + 1;
-        }
-        if (data.governorate) {
-          byGovernorate[data.governorate] = (byGovernorate[data.governorate] || 0) + 1;
-        }
-        if (data.humanitarianLabel) {
-          byHumanitarian[data.humanitarianLabel] =
-            (byHumanitarian[data.humanitarianLabel] || 0) + 1;
-        }
-        if (typeof data.totalScore === 'number' && !data.isGeoMissing) {
-          var s = data.totalScore;
-          scoreStats.sum += s;
-          scoreStats.count += 1;
-          scoreStats.min = scoreStats.min === null ? s : Math.min(scoreStats.min, s);
-          scoreStats.max = scoreStats.max === null ? s : Math.max(scoreStats.max, s);
-          if (s < 400) scoreStats.buckets.under400 += 1;
-          else if (s < 600) scoreStats.buckets.from400to599 += 1;
-          else if (s < 800) scoreStats.buckets.from600to799 += 1;
-          else if (s <= 1000) scoreStats.buckets.from800to1000 += 1;
-          else scoreStats.buckets.above1000 += 1;
-        }
-        if (recentLogs.length < 25) {
-          var tsIso =
-            data.createdAt && typeof data.createdAt.toDate === 'function'
-              ? data.createdAt.toDate().toISOString()
-              : new Date().toISOString();
-          recentLogs.push({
-            timestamp: tsIso,
-            district: data.district || 'غير محدد',
-            institutionName: data.institutionName || '',
-            studentStatus: data.studentStatus || 'freshman',
-            gpa: typeof data.gpa === 'number' ? data.gpa : 0,
-            total: typeof data.totalScore === 'number' ? data.totalScore : 0,
-            isGeoMissing: Boolean(data.isGeoMissing),
-          });
-        }
-      }
-    });
+    var sampleAgg = aggregateAnalyticsDocs(recentSnap.docs);
 
     return {
       totalVisits: counts[0],
-      uniqueVisitorsCount: Object.keys(uniqueVisitors).length,
+      uniqueVisitorsCount: sampleAgg.uniqueVisitorsCount,
       sessionsCount: counts[0],
-      devices: devices,
+      devices: sampleAgg.devices,
       totalCalculateClicks: counts[1],
       successfulCalculations: counts[2],
       failedCalculations: counts[3],
@@ -1283,28 +1493,210 @@ export async function fetchAdminAnalytics() {
         '2': counts[18],
         '3plus': counts[19],
       },
-      byInstitution: byInstitution,
-      byGovernorate: byGovernorate,
-      byHumanitarian: byHumanitarian,
-      scoreStats: scoreStats,
-      recentLogs: recentLogs,
+      byInstitution: sampleAgg.byInstitution,
+      byGovernorate: sampleAgg.byGovernorate,
+      byHumanitarian: sampleAgg.byHumanitarian,
+      scoreStats: sampleAgg.scoreStats,
+      recentLogs: sampleAgg.recentLogs,
+      periodLabel: bounds.label,
+      periodStartIso: sampleAgg.periodStartIso,
+      periodEndIso: sampleAgg.periodEndIso,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
 
-export async function clearRemoteAnalyticsBatch() {
+function serializeEventForBackup(docSnap) {
+  var d = docSnap.data();
+  var out = {
+    eventType: d.eventType || 'visit',
+    device: d.device || 'desktop',
+    visitorKey: d.visitorKey || 'v_backup_01',
+    createdAtMs:
+      d.createdAt && typeof d.createdAt.toMillis === 'function'
+        ? d.createdAt.toMillis()
+        : Date.now(),
+  };
+  [
+    'certificateType',
+    'institutionType',
+    'institutionName',
+    'branchName',
+    'studentStatus',
+    'majorType',
+    'district',
+    'governorate',
+    'region',
+    'siblingsCount',
+    'hasAid',
+    'humanitarianLabel',
+  ].forEach(function (k) {
+    if (typeof d[k] === 'string' && d[k].length > 0) out[k] = d[k];
+  });
+  if (typeof d.gpa === 'number') out.gpa = d.gpa;
+  if (typeof d.totalScore === 'number') out.totalScore = d.totalScore;
+  if (typeof d.baseScore === 'number') out.baseScore = d.baseScore;
+  if (typeof d.isGeoMissing === 'boolean') out.isGeoMissing = d.isGeoMissing;
+  return out;
+}
+
+export async function saveManualAnalyticsSnapshot(reasonText, isRootActor) {
+  var user = auth.currentUser;
+  if (!user) throw new Error('Authentication required');
+  var snapId = generateDocId('asnap');
+  var fullSummary = await fetchAdminAnalytics({ preset: 'all' });
+  var rawSnap = await getDocs(
+    query(collection(db, 'analytics_events'), orderBy('createdAt', 'desc'), limit(250))
+  );
+  var eventsBackup = rawSnap.docs.map(serializeEventForBackup);
+  var minMs = null;
+  var maxMs = null;
+  eventsBackup.forEach(function (ev) {
+    minMs = minMs === null ? ev.createdAtMs : Math.min(minMs, ev.createdAtMs);
+    maxMs = maxMs === null ? ev.createdAtMs : Math.max(maxMs, ev.createdAtMs);
+  });
+
+  await setDoc(doc(db, 'analytics_snapshots', snapId), {
+    snapshotId: snapId,
+    actorUid: user.uid,
+    actorUsername: isRootActor ? 'system_backup' : getActorUsername(user),
+    reason: String(reasonText || 'نسخة احتياطية يدوية للتحليلات').slice(0, 300),
+    periodStartIso: minMs ? new Date(minMs).toISOString() : fullSummary.periodStartIso,
+    periodEndIso: maxMs ? new Date(maxMs).toISOString() : fullSummary.periodEndIso,
+    eventCount: eventsBackup.length,
+    summary: fullSummary,
+    eventsBackup: eventsBackup,
+    createdAt: serverTimestamp(),
+  });
+  return snapId;
+}
+
+export async function fetchAnalyticsSnapshots() {
+  var path = 'analytics_snapshots';
+  try {
+    var q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(30));
+    var snap = await getDocs(q);
+    return snap.docs.map(function (d) {
+      var data = d.data();
+      var tsIso =
+        data.createdAt && typeof data.createdAt.toDate === 'function'
+          ? data.createdAt.toDate().toISOString()
+          : new Date().toISOString();
+      return Object.assign({}, data, { createdAtIso: tsIso });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function restoreAnalyticsSnapshot(snapshot) {
+  var user = auth.currentUser;
+  if (!user) throw new Error('Authentication required');
+  var events = Array.isArray(snapshot && snapshot.eventsBackup) ? snapshot.eventsBackup : [];
+  if (!events.length) {
+    throw new Error('هذه النسخة تحتوي على ملخص رقمي فقط ولا تتضمن أحداثاً خام للاستعادة.');
+  }
+  var batch = writeBatch(db);
+  events.slice(0, 250).forEach(function (ev) {
+    var evId = generateDocId('ev');
+    var payload = {
+      eventType: ev.eventType || 'visit',
+      device: ev.device || 'desktop',
+      visitorKey: String(ev.visitorKey || 'v_restored_01')
+        .replace(/[^a-zA-Z0-9_-]/g, '')
+        .slice(0, 64),
+      createdAt:
+        typeof ev.createdAtMs === 'number'
+          ? Timestamp.fromMillis(ev.createdAtMs)
+          : serverTimestamp(),
+    };
+    if (payload.visitorKey.length < 8) {
+      payload.visitorKey = (payload.visitorKey + 'restored0').slice(0, 16);
+    }
+    [
+      'certificateType',
+      'institutionType',
+      'institutionName',
+      'branchName',
+      'studentStatus',
+      'majorType',
+      'district',
+      'governorate',
+      'region',
+      'siblingsCount',
+      'hasAid',
+      'humanitarianLabel',
+    ].forEach(function (k) {
+      if (typeof ev[k] === 'string' && ev[k].length > 0) payload[k] = ev[k].slice(0, 200);
+    });
+    if (typeof ev.gpa === 'number') payload.gpa = ev.gpa;
+    if (typeof ev.totalScore === 'number') payload.totalScore = ev.totalScore;
+    if (typeof ev.baseScore === 'number') payload.baseScore = ev.baseScore;
+    if (typeof ev.isGeoMissing === 'boolean') payload.isGeoMissing = ev.isGeoMissing;
+    batch.set(doc(db, 'analytics_events', evId), payload);
+  });
+
+  var rlogId = generateDocId('rlog');
+  batch.set(doc(db, 'root_audit_logs', rlogId), {
+    logId: rlogId,
+    actorUid: user.uid,
+    section: 'نسخ التحليلات',
+    summary:
+      'استعادة نسخة احتياطية للتحليلات (' +
+      events.length +
+      ' حدث) للفترة: ' +
+      String(snapshot.periodStartIso || '').slice(0, 10) +
+      ' ← ' +
+      String(snapshot.periodEndIso || '').slice(0, 10),
+    createdAt: serverTimestamp(),
+  });
+
+  await batch.commit();
+  return events.length;
+}
+
+export async function clearRemoteAnalyticsBatch(isRootActor) {
+  var user = auth.currentUser;
+  if (!user) throw new Error('Authentication required');
   var path = 'analytics_events';
   try {
-    var snap = await getDocs(query(collection(db, path), limit(200)));
-    if (snap.empty) return 0;
+    var snap = await getDocs(
+      query(collection(db, path), orderBy('createdAt', 'desc'), limit(200))
+    );
+    if (snap.empty) return { deletedCount: 0, snapshotId: null };
+
+    var fullSummary = await fetchAdminAnalytics({ preset: 'all' });
+    var eventsBackup = snap.docs.map(serializeEventForBackup);
+    var minMs = null;
+    var maxMs = null;
+    eventsBackup.forEach(function (ev) {
+      minMs = minMs === null ? ev.createdAtMs : Math.min(minMs, ev.createdAtMs);
+      maxMs = maxMs === null ? ev.createdAtMs : Math.max(maxMs, ev.createdAtMs);
+    });
+
+    var snapId = generateDocId('asnap');
     var batch = writeBatch(db);
+    batch.set(doc(db, 'analytics_snapshots', snapId), {
+      snapshotId: snapId,
+      actorUid: user.uid,
+      actorUsername: isRootActor ? 'system_backup' : getActorUsername(user),
+      reason: isRootActor
+        ? 'نسخة احتياطية تلقائية قبل المسح من المالك'
+        : 'نسخة احتياطية تلقائية قبل تصفير التحليلات من السوبر أدمن',
+      periodStartIso: minMs ? new Date(minMs).toISOString() : fullSummary.periodStartIso,
+      periodEndIso: maxMs ? new Date(maxMs).toISOString() : fullSummary.periodEndIso,
+      eventCount: eventsBackup.length,
+      summary: fullSummary,
+      eventsBackup: eventsBackup,
+      createdAt: serverTimestamp(),
+    });
+
     snap.docs.forEach(function (d) {
       batch.delete(d.ref);
     });
     await batch.commit();
-    return snap.size;
+    return { deletedCount: snap.size, snapshotId: snapId };
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -1321,6 +1713,8 @@ if (typeof window !== 'undefined') {
     isRootBootstrapped: isRootBootstrapped,
     bootstrapRootAdmin: bootstrapRootAdmin,
     signInWithUsernamePassword: signInWithUsernamePassword,
+    signInRootWithUsernamePassword: signInRootWithUsernamePassword,
+    resetRootAccountSlot: resetRootAccountSlot,
     logOut: logOut,
     subscribeAuth: subscribeAuth,
     resolveUserProfile: resolveUserProfile,
@@ -1349,6 +1743,9 @@ if (typeof window !== 'undefined') {
     fetchAdminAccessLogs: fetchAdminAccessLogs,
     recordAnalyticsEvent: recordAnalyticsEvent,
     fetchAdminAnalytics: fetchAdminAnalytics,
+    saveManualAnalyticsSnapshot: saveManualAnalyticsSnapshot,
+    fetchAnalyticsSnapshots: fetchAnalyticsSnapshots,
+    restoreAnalyticsSnapshot: restoreAnalyticsSnapshot,
     clearRemoteAnalyticsBatch: clearRemoteAnalyticsBatch,
   };
 }

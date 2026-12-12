@@ -364,11 +364,12 @@
     },
     "AdminAccessLog": {
       "title": "AdminAccessLog",
-      "description": "Mandatory geolocation and device telemetry recorded when accessing the admin portal.",
+      "description": "Device telemetry and non-blocking geolocation status recorded when opening the admin portal.",
       "type": "object",
       "properties": {
         "logId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "stage": { "type": "string", "enum": ["gate_verified", "authenticated_entry"] },
+        "locationStatus": { "type": "string", "enum": ["granted", "denied", "unavailable", "skipped"] },
         "latitude": { "type": "number" },
         "longitude": { "type": "number" },
         "accuracyMeters": { "type": "number" },
@@ -385,14 +386,41 @@
       "required": [
         "logId",
         "stage",
-        "latitude",
-        "longitude",
-        "accuracyMeters",
+        "locationStatus",
         "deviceCategory",
         "deviceLabel",
         "browserName",
         "screenResolution",
         "timezone",
+        "createdAt"
+      ]
+    },
+    "AnalyticsSnapshot": {
+      "title": "AnalyticsSnapshot",
+      "description": "Immutable backup of analytics totals, date period, and raw events stored privately for root_admin.",
+      "type": "object",
+      "properties": {
+        "snapshotId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUsername": { "type": "string", "minLength": 3, "maxLength": 64 },
+        "reason": { "type": "string", "maxLength": 300 },
+        "periodStartIso": { "type": "string", "maxLength": 64 },
+        "periodEndIso": { "type": "string", "maxLength": 64 },
+        "eventCount": { "type": "integer" },
+        "summary": { "type": "object" },
+        "eventsBackup": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "snapshotId",
+        "actorUid",
+        "actorUsername",
+        "reason",
+        "periodStartIso",
+        "periodEndIso",
+        "eventCount",
+        "summary",
+        "eventsBackup",
         "createdAt"
       ]
     }
@@ -402,13 +430,17 @@
       "schema": { "$ref": "#/entities/SystemBootstrap" },
       "description": "One-time bootstrap sentinels and emergency lockdown state."
     },
-    "/root_admins/{uid}": {
+    "/root_admins_v2/{uid}": {
       "schema": { "$ref": "#/entities/RootAdmin" },
       "description": "Hidden emergency root admin documents invisible to regular admins."
     },
     "/root_audit_logs/{logId}": {
       "schema": { "$ref": "#/entities/RootAuditLog" },
       "description": "Private audit log visible solely to root_admin."
+    },
+    "/analytics_snapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/AnalyticsSnapshot" },
+      "description": "Private analytics backup snapshots visible solely to root_admin."
     },
     "/config/{configId}": {
       "schema": { "$ref": "#/entities/CalculatorConfig" },
